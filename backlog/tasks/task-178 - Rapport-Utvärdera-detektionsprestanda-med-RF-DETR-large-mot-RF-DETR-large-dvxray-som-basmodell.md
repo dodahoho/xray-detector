@@ -3,7 +3,7 @@ id: TASK-178
 title: >-
   Rapport - Utvärdera detektionsprestanda med RF-DETR large mot RF-DETR large
   dvxray som basmodell
-status: In Progress
+status: Done
 assignee:
   - vibe
 created_date: '2026-11-24T09:58:00Z'
@@ -63,12 +63,12 @@ Appens dataset är litet (26 bilder, 13 bildpar, 77 objekt, en klass). Frågan �
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Task description completed
-- [ ] #2 Code reviewed for quality, simplicity, and maintainability
-- [ ] #3 All tests pass
-- [ ] #4 Documentation updated
-- [ ] #5 Code committed
-- [ ] #6 Utvärdering genomförd enligt instruktion och sparad som en rapport i markdown-fil
+- [x] #1 Task description completed
+- [x] #2 Code reviewed for quality, simplicity, and maintainability
+- [x] #3 All tests pass
+- [x] #4 Documentation updated
+- [x] #5 Code committed
+- [x] #6 Utvärdering genomförd enligt instruktion och sparad som en rapport i markdown-fil
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -105,3 +105,19 @@ Resultat: RF-DETR large når mAP50-95 0,353 ± 0,037 mot 0,270 ± 0,033 för RF-
 
 Tester: `uv run pytest -q -n auto` gav 1064 passed, 1 skipped. `uv run ruff check .` går igenom.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Utvärderingen är genomförd och rapporten ligger i `docs/rapporter/basmodell-rfdetr.md` med grafer i `docs/rapporter/bilder/`. Skriptet som tog fram underlaget är `scripts/base_model_eval.py` (prepare/run/control/report) och använder appens egna moduler för delning, export, träning och utvärdering. Användarens dataset rördes aldrig: indata kopierades till `~/.xray-detector/eval/task-178/`.
+
+Vad som gjordes: appens dataset (13 bildpar, 77 objekt) delades 80/20 per bildpar. Tio bildpar tränades från `rfdetr-large` (COCO) och från `models/checkpoint_best_total.pth` (dvxray), tre frön var, 100 epoker som tak, imgsz 800, batch 8 och appens standardaugmentation. Varje modell utvärderades mot de tre held-out-paren (23 objekt) och mot de 56 oannoterade bilderna i `media/dvxray_test` vid trösklarna 0,25/0,4/0,5/0,7. En kontroll med överträningsvakten av kördes med ett frö per bas.
+
+Resultat: RF-DETR large når mAP50-95 0,353 ± 0,037 mot 0,270 ± 0,033 för RF-DETR large dvxray, alltså 0,083 (drygt 30 %) till COCO-basens fördel; skillnaden är 1,7 gånger den sammanvägda spridningen och gäller båda vyerna. På de oannoterade röntgenbilderna hittar dvxray-modellerna 2,25 objekt per bild mot 1,99 vid 0,4, en skillnad inom spridningen, men 1,14 mot 0,51 vid 0,7, alltså behåller de fler säkra träffar. Den visuella kontrollen visar att rutorna sitter på blixtlåsens löpare i båda modellerna. Kontrollen utan vakt ger samma rangordning (0,295 mot 0,259), så slutsatsen hänger inte på när vakten stoppade.
+
+Slutsats: vid det här lilla datasetet lönar det sig inte att utgå från röntgenbasmodellen för appens egen klass; den behåller mer röntgenförmåga men lär sig den nya klassen sämre. Rekommendationen är att träna från RF-DETR large och lägga arbetet på fler annoterade bildpar.
+
+Risker och uppföljning: utvärderingsuppsättningen är 6 bilder och 23 objekt, så enskilda objekt flyttar mAP. `media/dvxray_test` saknar facit, så antalet detektioner mäter mängd och konfidens, inte träffsäkerhet. Att bilderna inte ingick i dvxray-vikternas träning går inte att verifiera i repot och står som förutsättning i rapporten.
+
+Verifiering: `uv run pytest -q -n auto` gav 1064 passed, 1 skipped. `uv run ruff check .` går igenom. Användarens dataset är oförändrat (26 bilder, 77 objekt, samma `updated`-tidsstämpel).
+<!-- SECTION:FINAL_SUMMARY:END -->
