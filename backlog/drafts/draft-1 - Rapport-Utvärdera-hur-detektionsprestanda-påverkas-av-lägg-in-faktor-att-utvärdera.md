@@ -6,7 +6,7 @@ title: >-
 status: Draft
 assignee: []
 created_date: '2026-11-18T13:37:00Z'
-updated_date: '2026-11-18T16:04:00Z'
+updated_date: '2026-11-24T08:45:00Z'
 labels:
   - report
   - evaluate
@@ -23,7 +23,7 @@ Utvärdering av hur detektionsprestanda påverkas av olika faktorer.
 ###
 Mall för genomförande som kan återanvändas för utvärdering av olika aspekter:
 * Utgå från angiven basmodell.
-* Genomför träning (detektion av överträning aktiverat).
+* Genomför träning.
 * Upprepa med de olika parametrarna/metoderna som ska ingå i utvärderingen.
 * Använd funktionalitet som finns i applikationen i första hand.
 * Vid behov av annan funktionalitet skapas script/program som sparas separat från övrig applikationslogik.
