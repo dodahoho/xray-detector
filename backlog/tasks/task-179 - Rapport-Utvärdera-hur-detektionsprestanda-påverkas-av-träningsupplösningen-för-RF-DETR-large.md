@@ -3,11 +3,11 @@ id: TASK-179
 title: >-
   Rapport - Utvärdera hur detektionsprestanda påverkas av träningsupplösningen
   för RF-DETR large
-status: In Progress
+status: Done
 assignee:
   - '@vibe'
 created_date: '2026-11-24T12:20:00Z'
-updated_date: '2026-11-24T12:48:00Z'
+updated_date: '2026-11-24T12:49:00Z'
 labels:
   - report
   - evaluate
@@ -53,27 +53,27 @@ Appens dataset består av 26 bilder i 1280x720 (13 bildpar, 77 objekt, en klass)
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 RF-DETR large är tränad på appens aktuella dataset vid upplösningarna 1280, 800, 704 och 640 med samma epokantal, batch, augmentation och seed.
-- [ ] #2 Varje upplösning är tränad minst tre gånger, och spridningen mellan upprepningarna är redovisad.
-- [ ] #3 Varje tränad modell är utvärderad mot samma fasta delmängd av appens dataset som aldrig ingår i träningen, med mAP50-95, mAP50, mAP50-95 per vy, falska detektioner per bild och recall vid driftströskeln.
-- [ ] #4 Antalet detektioner på de oannoterade bilderna i media/dvxray_test är räknat för varje tränad modell: totalt, per bild, andel bilder med minst en detektion och medelkonfidens.
-- [ ] #5 Rapporten redovisar skillnaden mellan upplösningarna i mAP50-95, mAP50, per vy och i antal detektioner på media/dvxray_test, med spridningen inräknad.
-- [ ] #6 Körtid och högsta VRAM-användning per upplösning är redovisade.
-- [ ] #7 Rapporten redovisar vilken upplösning appen använder vid detektion med RF-DETR respektive YOLO, med källhänvisning till koden.
-- [ ] #8 Varje körning redovisas med antal bildpar i train och val, antal epoker, om träningen stoppades av överträningsvakten och körtid.
-- [ ] #9 Rapporten ligger i en markdown-fil med summering, resonemang, tabeller och grafer, och avslutas med en rekommendation om vilken upplösning som är värd att använda vid ett litet dataset.
-- [ ] #10 Manuellt skapade bilder och annoteringar i applikationen är oförändrade efter utvärderingen; modeller som tränats för utvärderingen får vara borttagna.
-- [ ] #11 Rapporten säger vad antalet detektioner på oannoterade bilder kan och inte kan visa, och redovisar den visuella kontrollen.
+- [x] #1 RF-DETR large är tränad på appens aktuella dataset vid upplösningarna 1280, 800, 704 och 640 med samma epokantal, batch, augmentation och seed.
+- [x] #2 Varje upplösning är tränad minst tre gånger, och spridningen mellan upprepningarna är redovisad.
+- [x] #3 Varje tränad modell är utvärderad mot samma fasta delmängd av appens dataset som aldrig ingår i träningen, med mAP50-95, mAP50, mAP50-95 per vy, falska detektioner per bild och recall vid driftströskeln.
+- [x] #4 Antalet detektioner på de oannoterade bilderna i media/dvxray_test är räknat för varje tränad modell: totalt, per bild, andel bilder med minst en detektion och medelkonfidens.
+- [x] #5 Rapporten redovisar skillnaden mellan upplösningarna i mAP50-95, mAP50, per vy och i antal detektioner på media/dvxray_test, med spridningen inräknad.
+- [x] #6 Körtid och högsta VRAM-användning per upplösning är redovisade.
+- [x] #7 Rapporten redovisar vilken upplösning appen använder vid detektion med RF-DETR respektive YOLO, med källhänvisning till koden.
+- [x] #8 Varje körning redovisas med antal bildpar i train och val, antal epoker, om träningen stoppades av överträningsvakten och körtid.
+- [x] #9 Rapporten ligger i en markdown-fil med summering, resonemang, tabeller och grafer, och avslutas med en rekommendation om vilken upplösning som är värd att använda vid ett litet dataset.
+- [x] #10 Manuellt skapade bilder och annoteringar i applikationen är oförändrade efter utvärderingen; modeller som tränats för utvärderingen får vara borttagna.
+- [x] #11 Rapporten säger vad antalet detektioner på oannoterade bilder kan och inte kan visa, och redovisar den visuella kontrollen.
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Task description completed
-- [ ] #2 Code reviewed for quality, simplicity, and maintainability
-- [ ] #3 All tests pass
-- [ ] #4 Documentation updated
-- [ ] #5 Code committed
-- [ ] #6 Utvärdering genomförd enligt instruktion och sparad som en rapport i markdown-fil
+- [x] #1 Task description completed
+- [x] #2 Code reviewed for quality, simplicity, and maintainability
+- [x] #3 All tests pass
+- [x] #4 Documentation updated
+- [x] #5 Code committed
+- [x] #6 Utvärdering genomförd enligt instruktion och sparad som en rapport i markdown-fil
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -115,3 +115,21 @@ Resultat: 704 når mAP50-95 0,342 ± 0,036, 1280 0,329 ± 0,073, 800 0,280 ± 0,
 
 Tester: `uv run pytest -q -n auto` gav 1064 passed, 1 skipped. `uv run ruff check .` går igenom.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Utvärderingen är genomförd och rapporten ligger i `docs/rapporter/upplosning-rfdetr.md` med sex grafer i `docs/rapporter/bilder/`. Skriptet som tog fram underlaget är `scripts/resolution_eval.py` (prepare/run/report) och använder appens egna moduler för delning, export, träning och utvärdering. Användarens dataset rördes aldrig: indata kopierades till `~/.xray-detector/eval/task-179/`.
+
+Vad som gjordes: appens dataset (13 bildpar, 77 objekt) delades 80/20 per bildpar. Tio bildpar tränades från RF-DETR large vid upplösning 1280, 800, 704 och 640, tre frön per upplösning, 100 epoker som tak, batch 4 och appens standardaugmentation. Batchen är den högsta som ryms vid 1280 på ett 16 GB-kort och är lika i alla tolv körningarna, så jämförelsen gäller upplösningen. Varje modell utvärderades mot de tre held-out-paren (23 objekt) och mot de 56 oannoterade bilderna i `media/dvxray_test` vid trösklarna 0,25/0,4/0,5/0,7.
+
+Resultat: 704 ger högst mAP50-95 (0,342 ± 0,036), före 1280 (0,329 ± 0,073), 800 (0,280 ± 0,042) och 640 (0,241 ± 0,105). Bara 800 ligger utanför spridningen (-0,062); 1280 och 640 ligger inom den. På de oannoterade bilderna vid appens tröskel 0,4 hittar 704 3,33 objekt per bild, 1280 2,61, 800 2,19 och 640 0,68, och 640 har lägst medelkonfidens (0,28 mot 0,49). 1280 kostar +67 s per träning och +6218 MiB VRAM mot 704, med en topp på 15948 MiB av kortets 16303 MiB.
+
+Upplösningen vid detektion: RF-DETR kör i modellens egen upplösning, alltså den den tränades med, eftersom `from_checkpoint` läser tillbaka `model_config` och `predict` använder den när ingen annan anges (`rfdetr_detector.py:53-69`). `checkpoint_resolution` i `results.json` bekräftar 640/704/800/1280 för körningarna. YOLO följer i stället källans upplösning, avrundad uppåt till en multipel av 32 (`yolo_detector.py:13-20`), så en 1280x720-ram körs i 1280x736. Träningsupplösningen är alltså den upplösning användaren får i detektionsvyn för RF-DETR, men inte för YOLO.
+
+Slutsats: använd 704. Att träna i bildernas egen upplösning ger ingen mätbar vinst men kostar cirka 80 % längre träning, 6 GB mer VRAM och ungefär tre gånger så mycket räknearbete per bildruta. 640 tappar både mAP och antal säkra detektioner. Lägg arbetet på fler annoterade bildpar i stället.
+
+Risker och uppföljning: utvärderingsuppsättningen är 6 bilder och 23 objekt, så enskilda objekt flyttar mAP. Spridningen för 640 drivs av en körning som föll ihop (mAP50-95 0,124 och inga detektioner vid 0,4). `media/dvxray_test` saknar facit, så antalet detektioner mäter mängd och konfidens, inte träffsäkerhet; den visuella kontrollen visar att alla upplösningar sätter rutorna på samma objekt.
+
+Verifiering: `uv run pytest -q -n auto` gav 1064 passed, 1 skipped. `uv run ruff check .` går igenom. Användarens dataset är oförändrat (26 bilder, 26 labelfiler, samma `updated`-tidsstämpel och samma sha256 för `dataset.json`). Varje tabellrad i rapporten är omräknad ur `results.json` och matchar.
+<!-- SECTION:FINAL_SUMMARY:END -->
