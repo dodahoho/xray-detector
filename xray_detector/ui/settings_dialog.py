@@ -169,6 +169,8 @@ class AugmentationSection(FormCard):
         self.close_mosaic.setValue(values.close_mosaic)
         self.scale_jitter = QCheckBox("Skala om träningsbeskäringen (scale_jitter)")
         self.scale_jitter.setChecked(values.scale_jitter)
+        self.native_flip = QCheckBox("Horisontell spegling (p=0.5)")
+        self.native_flip.setChecked(values.native_flip)
         self.custom = QCheckBox("Bygg egen pipeline (albumentations)")
         self.custom.setChecked(values.custom)
         # fälten delas upp efter vilken familj som kan använda dem
@@ -208,11 +210,14 @@ class AugmentationSection(FormCard):
         form.addRow("Copy-paste:", self.copy_paste)
         # kryssrutorna bär sin egen text, så raden inte upprepar den
         form.addRow(self.scale_jitter)
+        form.addRow(self.native_flip)
         form.addRow(self.custom)
         hint = QLabel(
-            "YOLO och RF-DETR kan olika mycket: mosaic och bildblandning finns "
-            "bara i YOLO, medan RF-DETR har egen omskalning och en "
-            "albumentations-pipeline som kräver paketet albumentations "
+            "YOLO och RF-DETR kan olika mycket. Mosaic och bildblandning finns "
+            "bara i YOLO. RF-DETR:s egen väg har bara omskalning och horisontell "
+            "spegling med fast sannolikhet 0.5: vertikal spegling, rotation och "
+            "exakta sannolikheter kräver den egna pipelinen, som bygger en "
+            "albumentations-pipeline och därför kräver paketet albumentations "
             "(uv sync --extra rfdetr). Fälten som vald familj inte kan använda "
             "är avstängda."
         )
@@ -222,6 +227,7 @@ class AugmentationSection(FormCard):
         for widget in (*self._shared_fields, *self._yolo_fields):
             widget.valueChanged.connect(self._save)
         self.scale_jitter.toggled.connect(self._save)
+        self.native_flip.toggled.connect(self._save)
         self.custom.toggled.connect(self._save)
         self.custom.toggled.connect(self._refresh_enabled)
         self._refresh_enabled()
@@ -245,6 +251,7 @@ class AugmentationSection(FormCard):
             cutmix=self.cutmix.value(),
             copy_paste=self.copy_paste.value(),
             scale_jitter=self.scale_jitter.isChecked(),
+            native_flip=self.native_flip.isChecked(),
             custom=self.custom.isChecked(),
         )
 
@@ -255,8 +262,10 @@ class AugmentationSection(FormCard):
     def _refresh_enabled(self, *_args) -> None:
         """Stänger av de fält vald familj inte kan använda (TASK-177).
 
-        RF-DETR använder fälten först när den egna pipelinen är vald, eftersom
-        paketet annars kör sin egen torchvision-väg.
+        RF-DETR använder de gemensamma fälten först när den egna pipelinen är
+        vald, eftersom paketet annars kör sin egen torchvision-väg. Den vägen
+        har bara omskalning och horisontell spegling, så de två kryssrutorna
+        gäller i stället för fälten när pipelinen är av.
         """
         yolo = self.family == "yolo"
         custom = self.custom.isChecked()
@@ -265,6 +274,7 @@ class AugmentationSection(FormCard):
         for widget in self._shared_fields:
             self._set_row_enabled(widget, yolo or custom)
         self._set_row_enabled(self.scale_jitter, not yolo)
+        self._set_row_enabled(self.native_flip, not yolo and not custom)
         self._set_row_enabled(self.custom, not yolo)
 
     def _set_row_enabled(self, widget: QWidget, enabled: bool) -> None:

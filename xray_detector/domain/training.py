@@ -132,6 +132,10 @@ class Augmentation:
     copy_paste: float = 0.0
     #: RF-DETR: paketets egen omskalning av träningsbeskäringen
     scale_jitter: bool = True
+    #: RF-DETR: paketets egen horisontella spegling på torchvision-vägen. Den
+    #: har fast sannolikhet 0.5 och stängs av med en tom aug_config, alltså utan
+    #: albumentations. Någon vertikal spegling finns inte på den vägen.
+    native_flip: bool = True
     #: RF-DETR: bygg en albumentations-pipeline av fälten ovan i stället för
     #: paketets egen torchvision-väg. Albumentations är ett valfritt extra, så
     #: det slås bara på medvetet.
@@ -208,10 +212,16 @@ def rfdetr_augmentation(augmentation: Augmentation) -> dict:
     """Augmentationen som rfdetr-kwargs (TASK-177).
 
     RF-DETR har ingen mosaic och ingen bildblandning, så de fälten används
-    inte. ``scale_jitter`` är paketets egen omskalning av träningsbeskäringen.
-    ``aug_config`` är en albumentations-pipeline och byggs bara när anpassad
-    augmentation är vald: rfdetr använder annars sin egen torchvision-väg, och
-    albumentations är ett valfritt extra som inte ska krävas i onödan.
+    inte. ``scale_jitter`` är paketets egen omskalning av träningsbeskäringen,
+    och ``native_flip`` styr paketets egen horisontella spegling: den ligger på
+    torchvision-vägen med fast sannolikhet 0.5 och stängs av med en tom
+    ``aug_config``, alltså utan albumentations. Någon vertikal spegling finns
+    inte på den vägen.
+
+    ``aug_config`` med innehåll är en albumentations-pipeline och byggs bara
+    när anpassad augmentation är vald: rfdetr använder annars sin egen
+    torchvision-väg, och albumentations är ett valfritt extra som inte ska
+    krävas i onödan.
 
     Albumentations gränser anges i grader och i 0-255, medan fälten är andelar
     av YOLO:s intervall, så nyansen skalas med 180 och mättnaden och ljusheten
@@ -220,6 +230,8 @@ def rfdetr_augmentation(augmentation: Augmentation) -> dict:
     """
     settings: dict = {"scale_jitter": augmentation.scale_jitter}
     if not augmentation.custom:
+        if not augmentation.native_flip:
+            settings["aug_config"] = {}
         return settings
     config: dict[str, dict] = {}
     affine = {}

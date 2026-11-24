@@ -120,6 +120,19 @@ def test_rfdetr_keeps_its_own_pipeline_until_custom_augmentation_is_chosen():
     assert values == {"scale_jitter": False}
 
 
+def test_rfdetr_native_flip_can_be_turned_off_without_albumentations():
+    """En tom aug_config stänger av rfdetr:s egen spegling (TASK-177).
+
+    Den egna torchvision-vägen har bara RandomHorizontalFlip(p=0.5), och en tom
+    aug_config hoppar över den utan att albumentations behövs.
+    """
+    assert rfdetr_augmentation(Augmentation(native_flip=False)) == {
+        "scale_jitter": True,
+        "aug_config": {},
+    }
+    assert "aug_config" not in rfdetr_augmentation(Augmentation())
+
+
 def test_rfdetr_custom_augmentation_builds_an_albumentations_pipeline():
     values = rfdetr_augmentation(
         Augmentation(
@@ -366,6 +379,34 @@ def test_the_rfdetr_manifest_records_the_augmentation(tmp_path):
     assert "aug_config" not in manifest["hyperparameters"]
 
 
+def test_the_rfdetr_manifest_records_the_native_flip(tmp_path):
+    """En avstängd spegling syns som en tom aug_config i manifestet (TASK-177)."""
+    from xray_detector.infrastructure.training.train_task import (
+        MANIFEST_NAME,
+        _RunState,
+        _write_manifest,
+    )
+
+    run_dir = tmp_path / "korning"
+    weights = run_dir / "rfdetr" / "checkpoint_best_total.pth"
+    weights.parent.mkdir(parents=True)
+    weights.write_bytes(b"vikter")
+
+    _write_manifest(
+        _args(
+            run_dir,
+            family="rfdetr",
+            weights="rfdetr-nano",
+            augmentation=Augmentation(native_flip=False),
+        ),
+        run_dir,
+        _RunState(status="completed"),
+    )
+
+    manifest = json.loads((run_dir / MANIFEST_NAME).read_text(encoding="utf-8"))
+    assert manifest["hyperparameters"]["aug_config"] == {}
+
+
 # --- Träningsvyn ---
 
 
@@ -376,16 +417,23 @@ def test_the_section_disables_the_fields_the_family_cannot_use(qapp, settings):
     assert not rfdetr.mosaic.isEnabled()
     assert not rfdetr.close_mosaic.isEnabled()
     assert rfdetr.scale_jitter.isEnabled()
+    # rfdetr:s egen väg har horisontell spegling men ingen vertikal
+    assert rfdetr.native_flip.isEnabled()
     assert rfdetr.custom.isEnabled()
     # RF-DETR använder de gemensamma fälten först med egen pipeline
     assert not rfdetr.degrees.isEnabled()
+    assert not rfdetr.flipud.isEnabled()
 
     rfdetr.custom.setChecked(True)
     assert rfdetr.degrees.isEnabled()
+    assert rfdetr.flipud.isEnabled()
+    # med egen pipeline tar fälten över speglingen
+    assert not rfdetr.native_flip.isEnabled()
 
     yolo = AugmentationSection(settings, "yolo")
     assert yolo.mosaic.isEnabled()
     assert not yolo.scale_jitter.isEnabled()
+    assert not yolo.native_flip.isEnabled()
     assert not yolo.custom.isEnabled()
 
 
