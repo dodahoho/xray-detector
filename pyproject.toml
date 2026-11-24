@@ -15,7 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 rfdetr = [
-    "rfdetr[train]>=1.7",
+    "rfdetr[train,augment]>=1.7",
 ]
 cu128 = [
     "torch>=2.7",

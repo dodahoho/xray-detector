@@ -17,6 +17,7 @@ from xray_detector.ui.settings_dialog import (
     SORT_NEWEST,
     SORT_OLDEST,
     TRAIN_RATIO_KEY,
+    AugmentationSection,
     ClassFilterSection,
     DatasetSortSection,
     SettingsDialog,
@@ -122,12 +123,17 @@ def test_training_settings_open_the_schedule(qapp, window, monkeypatch):
     assert dialog.findChild(TrainingScheduleSection) is not None
 
 
-def test_training_settings_only_open_the_schedule(qapp, window, monkeypatch):
-    """Andelen train/val flyttades till Dataset-kortet i vyn (TASK-103)."""
+def test_training_settings_open_the_schedule_and_the_augmentation(qapp, window, monkeypatch):
+    """Andelen train/val flyttades till Dataset-kortet i vyn (TASK-103).
+
+    Augmentationen har en egen sektion i stället för att ligga i kortet, så
+    träningsvyns fält inte växer över skärmen (TASK-177).
+    """
     dialog = _opened_dialog(monkeypatch, window.training_view.settings_button)
 
     assert [type(section) for section in dialog.findChildren(FormCard)] == [
-        TrainingScheduleSection
+        TrainingScheduleSection,
+        AugmentationSection,
     ]
 
 

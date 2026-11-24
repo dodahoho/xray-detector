@@ -1,4 +1,5 @@
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass, field
 from datetime import time
 from pathlib import Path
 
@@ -92,6 +93,164 @@ def trained_model_name(
 
 
 @dataclass
+class Augmentation:
+    """Bildvariationen under träningen, gemensam för modellfamiljerna (TASK-177).
+
+    Fälten är familjeneutrala: YOLO och RF-DETR heter olika saker men menar
+    ungefär samma sak. Det en familj inte kan uttrycka står för sig —
+    ``mosaic``, ``close_mosaic``, ``mixup``, ``cutmix`` och ``copy_paste`` finns
+    bara i YOLO, och ``scale_jitter``/``custom`` bara i RF-DETR — så vyn kan
+    stänga av det som inte gäller i stället för att visa ett värde som tyst
+    ignoreras. Mappningen till ramverkens egna namn görs av
+    :func:`yolo_augmentation` och :func:`rfdetr_augmentation`.
+
+    Defaultvärdena är de YOLO-värden som valdes för röntgen i TASK-92, så en
+    körning utan egna val beter sig som förut.
+    """
+
+    #: sannolikheten för spegling, 0-1
+    fliplr: float = 0.5
+    flipud: float = 0.0
+    #: största rotationen i grader, 0-180
+    degrees: float = 30.0
+    #: största omskalningen respektive förskjutningen som andel av bilden
+    scale: float = 0.5
+    translate: float = 0.1
+    #: största skevningen i grader respektive perspektivförskjutningen
+    shear: float = 0.0
+    perspective: float = 0.0
+    #: färgändringen som andel av nyanscirkeln respektive mättnad och ljushet
+    hsv_h: float = 0.015
+    hsv_s: float = 0.2
+    hsv_v: float = 0.4
+    #: YOLO: fyra bilder i en, och epoken då mosaic stängs av
+    mosaic: float = 0.3
+    close_mosaic: int = 15
+    #: YOLO: bildblandning mellan två bilder
+    mixup: float = 0.0
+    cutmix: float = 0.0
+    copy_paste: float = 0.0
+    #: RF-DETR: paketets egen omskalning av träningsbeskäringen
+    scale_jitter: bool = True
+    #: RF-DETR: bygg en albumentations-pipeline av fälten ovan i stället för
+    #: paketets egen torchvision-väg. Albumentations är ett valfritt extra, så
+    #: det slås bara på medvetet.
+    custom: bool = False
+
+    def to_json(self) -> str:
+        """Värdena som JSON för kommandoraden till träningsprocessen."""
+        return json.dumps(asdict(self), ensure_ascii=False)
+
+    @classmethod
+    def from_json(cls, value: object) -> "Augmentation":
+        """Tolkar JSON från kommandoraden eller settings.
+
+        Ett otydbart värde ger default i stället för ett undantag, så en
+        handskriven settings.ini eller en äldre sparad post inte stoppar
+        träningen. Saknade fält behåller sina default.
+        """
+        defaults = cls()
+        payload = _json_object(value)
+        if payload is None:
+            return defaults
+        values = {}
+        for name, default in asdict(defaults).items():
+            if name not in payload:
+                continue
+            try:
+                values[name] = (
+                    bool(payload[name])
+                    if isinstance(default, bool)
+                    else type(default)(payload[name])
+                )
+            except (TypeError, ValueError):
+                continue
+        return cls(**values)
+
+
+def _json_object(value: object) -> dict | None:
+    """JSON-objektet i värdet, eller None när det inte går att tolka."""
+    if not value:
+        return None
+    try:
+        payload = json.loads(str(value))
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def yolo_augmentation(augmentation: Augmentation) -> dict[str, float | int]:
+    """Augmentationen som ultralytics-kwargs (TASK-177).
+
+    Namnen är ultralytics egna, så anropet till ``model.train`` och manifestet
+    visar samma sak som ramverket faktiskt fick.
+    """
+    return {
+        "mosaic": augmentation.mosaic,
+        "close_mosaic": augmentation.close_mosaic,
+        "scale": augmentation.scale,
+        "translate": augmentation.translate,
+        "degrees": augmentation.degrees,
+        "shear": augmentation.shear,
+        "perspective": augmentation.perspective,
+        "fliplr": augmentation.fliplr,
+        "flipud": augmentation.flipud,
+        "hsv_h": augmentation.hsv_h,
+        "hsv_s": augmentation.hsv_s,
+        "hsv_v": augmentation.hsv_v,
+        "mixup": augmentation.mixup,
+        "cutmix": augmentation.cutmix,
+        "copy_paste": augmentation.copy_paste,
+    }
+
+
+def rfdetr_augmentation(augmentation: Augmentation) -> dict:
+    """Augmentationen som rfdetr-kwargs (TASK-177).
+
+    RF-DETR har ingen mosaic och ingen bildblandning, så de fälten används
+    inte. ``scale_jitter`` är paketets egen omskalning av träningsbeskäringen.
+    ``aug_config`` är en albumentations-pipeline och byggs bara när anpassad
+    augmentation är vald: rfdetr använder annars sin egen torchvision-väg, och
+    albumentations är ett valfritt extra som inte ska krävas i onödan.
+
+    Albumentations gränser anges i grader och i 0-255, medan fälten är andelar
+    av YOLO:s intervall, så nyansen skalas med 180 och mättnaden och ljusheten
+    med 255. En tom pipeline betyder att all augmentation stängs av, vilket är
+    samma sak som YOLO gör när alla fält är noll.
+    """
+    settings: dict = {"scale_jitter": augmentation.scale_jitter}
+    if not augmentation.custom:
+        return settings
+    config: dict[str, dict] = {}
+    affine = {}
+    if augmentation.scale > 0:
+        affine["scale"] = (1 - augmentation.scale, 1 + augmentation.scale)
+    if augmentation.translate > 0:
+        affine["translate_percent"] = (-augmentation.translate, augmentation.translate)
+    if augmentation.shear > 0:
+        affine["shear"] = (-augmentation.shear, augmentation.shear)
+    if augmentation.degrees > 0:
+        affine["rotate"] = (-augmentation.degrees, augmentation.degrees)
+    if affine:
+        config["Affine"] = {**affine, "p": 1.0}
+    if augmentation.fliplr > 0:
+        config["HorizontalFlip"] = {"p": augmentation.fliplr}
+    if augmentation.flipud > 0:
+        config["VerticalFlip"] = {"p": augmentation.flipud}
+    if augmentation.perspective > 0:
+        config["Perspective"] = {"scale": (0.0, augmentation.perspective), "p": 1.0}
+    if augmentation.hsv_h > 0 or augmentation.hsv_s > 0 or augmentation.hsv_v > 0:
+        config["HueSaturationValue"] = {
+            "hue_shift_limit": round(augmentation.hsv_h * 180),
+            "sat_shift_limit": round(augmentation.hsv_s * 255),
+            "val_shift_limit": round(augmentation.hsv_v * 255),
+            "p": 1.0,
+        }
+    settings["aug_config"] = config
+    return settings
+
+
+@dataclass
 class TrainConfig:
     weights: str
     output_dir: Path
@@ -102,6 +261,8 @@ class TrainConfig:
     batch: int | None = None
     #: inlärningshastighet, justerbar i träningsvyn (TASK-162)
     learning_rate: float = DEFAULT_LEARNING_RATE
+    #: bildvariationen, justerbar per modellfamilj i träningsvyn (TASK-177)
+    augmentation: Augmentation = field(default_factory=Augmentation)
     family: str = "yolo"
     overfitting_guard: bool = True
     #: visningsnamn för den tränade modellen (TASK-108)

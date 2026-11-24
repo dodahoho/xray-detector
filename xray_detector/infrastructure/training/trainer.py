@@ -64,6 +64,8 @@ class TrainingWorker(QObject):
             str(self.config.batch_size()),
             "--learning-rate",
             str(self.config.learning_rate),
+            "--augmentation",
+            self.config.augmentation.to_json(),
             "--family",
             str(self.config.family),
             "--overfitting-guard",

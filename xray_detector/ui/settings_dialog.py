@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
@@ -30,6 +31,7 @@ from xray_detector.domain.training import (
     NIGHT_END_KEY,
     NIGHT_START_DEFAULT,
     NIGHT_START_KEY,
+    Augmentation,
     format_clock,
     parse_clock,
 )
@@ -51,6 +53,7 @@ SORT_ORDERS = {SORT_NEWEST: "Nyast först", SORT_OLDEST: "Äldst först"}
 NO_CLASSES = "Inga klasser valda – ingen detektion körs"
 TRAIN_RATIO_KEY = "training/train_ratio"
 TRAIN_RATIO_DEFAULT = 80
+AUGMENTATION_KEY = "training/augmentation"
 CLASS_COLUMNS = 5
 CLASS_LIST_MAX_HEIGHT = 420
 
@@ -69,6 +72,16 @@ def train_ratio(settings) -> float:
     """
     percent = settings.value(TRAIN_RATIO_KEY, TRAIN_RATIO_DEFAULT, type=int)
     return max(1, min(99, int(percent))) / 100.0
+
+
+def augmentation(settings) -> Augmentation:
+    """Bildvariationen som sparats i settings, annars default (TASK-177).
+
+    Hela uppsättningen ligger som JSON under en nyckel, så vyn och
+    träningsprocessen läser samma värden och ett nytt fält inte kräver en egen
+    nyckel. Ett otydbart värde ger default i stället för ett undantag.
+    """
+    return Augmentation.from_json(settings.value(AUGMENTATION_KEY, ""))
 
 
 class TrainingScheduleSection(FormCard):
@@ -109,6 +122,157 @@ class TrainingScheduleSection(FormCard):
     def _save_clock(self, hour: int, is_start: bool) -> None:
         key = NIGHT_START_KEY if is_start else NIGHT_END_KEY
         self.settings.setValue(key, format_clock(time(hour, 0)))
+
+
+def _fraction(value: float, step: float, decimals: int, maximum: float = 1.0) -> QDoubleSpinBox:
+    """Fält för en andel av bilden eller av en färgkanal."""
+    widget = QDoubleSpinBox()
+    widget.setDecimals(decimals)
+    widget.setRange(0.0, maximum)
+    widget.setSingleStep(step)
+    widget.setValue(value)
+    return widget
+
+
+class AugmentationSection(FormCard):
+    """Bildvariationen under träningen, per modellfamilj (TASK-177).
+
+    Fälten är familjeneutrala, men ramverken kan olika mycket: YOLO har mosaic
+    och bildblandning, RF-DETR har i stället egen omskalning och en
+    albumentations-pipeline. Fält som vald familj inte kan använda stängs av i
+    stället för att döljas, så värdena finns kvar när familjen byts tillbaka.
+    Ändringar sparas direkt, som träningsschemat.
+    """
+
+    def __init__(self, settings, family: str, parent=None) -> None:
+        super().__init__("Augmentation", parent)
+        self.settings = settings
+        self.family = family
+        form = self.form
+        values = augmentation(settings)
+        self.fliplr = _fraction(values.fliplr, 0.05, 2)
+        self.flipud = _fraction(values.flipud, 0.05, 2)
+        self.degrees = _fraction(values.degrees, 5.0, 0, maximum=180.0)
+        self.scale = _fraction(values.scale, 0.05, 2)
+        self.translate = _fraction(values.translate, 0.05, 2)
+        self.shear = _fraction(values.shear, 0.5, 1, maximum=10.0)
+        self.perspective = _fraction(values.perspective, 0.0001, 4, maximum=0.001)
+        self.hsv_h = _fraction(values.hsv_h, 0.005, 3)
+        self.hsv_s = _fraction(values.hsv_s, 0.05, 2)
+        self.hsv_v = _fraction(values.hsv_v, 0.05, 2)
+        self.mosaic = _fraction(values.mosaic, 0.05, 2)
+        self.mixup = _fraction(values.mixup, 0.05, 2)
+        self.cutmix = _fraction(values.cutmix, 0.05, 2)
+        self.copy_paste = _fraction(values.copy_paste, 0.05, 2)
+        self.close_mosaic = QSpinBox()
+        self.close_mosaic.setRange(0, 1000)
+        self.close_mosaic.setValue(values.close_mosaic)
+        self.scale_jitter = QCheckBox("Skala om träningsbeskäringen (scale_jitter)")
+        self.scale_jitter.setChecked(values.scale_jitter)
+        self.custom = QCheckBox("Bygg egen pipeline (albumentations)")
+        self.custom.setChecked(values.custom)
+        # fälten delas upp efter vilken familj som kan använda dem
+        self._shared_fields = (
+            self.fliplr,
+            self.flipud,
+            self.degrees,
+            self.scale,
+            self.translate,
+            self.shear,
+            self.perspective,
+            self.hsv_h,
+            self.hsv_s,
+            self.hsv_v,
+        )
+        self._yolo_fields = (
+            self.mosaic,
+            self.close_mosaic,
+            self.mixup,
+            self.cutmix,
+            self.copy_paste,
+        )
+        form.addRow("Horisontell spegling:", self.fliplr)
+        form.addRow("Vertikal spegling:", self.flipud)
+        form.addRow("Rotation (grader):", self.degrees)
+        form.addRow("Omskalning:", self.scale)
+        form.addRow("Förskjutning:", self.translate)
+        form.addRow("Skevning (grader):", self.shear)
+        form.addRow("Perspektiv:", self.perspective)
+        form.addRow("Nyans:", self.hsv_h)
+        form.addRow("Mättnad:", self.hsv_s)
+        form.addRow("Ljushet:", self.hsv_v)
+        form.addRow("Mosaic:", self.mosaic)
+        form.addRow("Stäng av mosaic vid epok:", self.close_mosaic)
+        form.addRow("Mixup:", self.mixup)
+        form.addRow("Cutmix:", self.cutmix)
+        form.addRow("Copy-paste:", self.copy_paste)
+        # kryssrutorna bär sin egen text, så raden inte upprepar den
+        form.addRow(self.scale_jitter)
+        form.addRow(self.custom)
+        hint = QLabel(
+            "YOLO och RF-DETR kan olika mycket: mosaic och bildblandning finns "
+            "bara i YOLO, medan RF-DETR har egen omskalning och en "
+            "albumentations-pipeline som kräver paketet albumentations "
+            "(uv sync --extra rfdetr). Fälten som vald familj inte kan använda "
+            "är avstängda."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {MUTED_TEXT};")
+        form.addRow(hint)
+        for widget in (*self._shared_fields, *self._yolo_fields):
+            widget.valueChanged.connect(self._save)
+        self.scale_jitter.toggled.connect(self._save)
+        self.custom.toggled.connect(self._save)
+        self.custom.toggled.connect(self._refresh_enabled)
+        self._refresh_enabled()
+
+    def value(self) -> Augmentation:
+        """Fälten som en Augmentation."""
+        return Augmentation(
+            fliplr=self.fliplr.value(),
+            flipud=self.flipud.value(),
+            degrees=self.degrees.value(),
+            scale=self.scale.value(),
+            translate=self.translate.value(),
+            shear=self.shear.value(),
+            perspective=self.perspective.value(),
+            hsv_h=self.hsv_h.value(),
+            hsv_s=self.hsv_s.value(),
+            hsv_v=self.hsv_v.value(),
+            mosaic=self.mosaic.value(),
+            close_mosaic=self.close_mosaic.value(),
+            mixup=self.mixup.value(),
+            cutmix=self.cutmix.value(),
+            copy_paste=self.copy_paste.value(),
+            scale_jitter=self.scale_jitter.isChecked(),
+            custom=self.custom.isChecked(),
+        )
+
+    def _save(self, *_args) -> None:
+        """Sparar hela uppsättningen, så vyn och träningen läser samma värden."""
+        self.settings.setValue(AUGMENTATION_KEY, self.value().to_json())
+
+    def _refresh_enabled(self, *_args) -> None:
+        """Stänger av de fält vald familj inte kan använda (TASK-177).
+
+        RF-DETR använder fälten först när den egna pipelinen är vald, eftersom
+        paketet annars kör sin egen torchvision-väg.
+        """
+        yolo = self.family == "yolo"
+        custom = self.custom.isChecked()
+        for widget in self._yolo_fields:
+            self._set_row_enabled(widget, yolo)
+        for widget in self._shared_fields:
+            self._set_row_enabled(widget, yolo or custom)
+        self._set_row_enabled(self.scale_jitter, not yolo)
+        self._set_row_enabled(self.custom, not yolo)
+
+    def _set_row_enabled(self, widget: QWidget, enabled: bool) -> None:
+        """Stänger av fältet och dess etikett tillsammans."""
+        widget.setEnabled(enabled)
+        label = self.form.labelForField(widget)
+        if label is not None:
+            label.setEnabled(enabled)
 
 
 class DatasetSortSection(FormCard):

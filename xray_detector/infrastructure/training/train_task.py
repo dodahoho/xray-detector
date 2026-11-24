@@ -1,5 +1,6 @@
 import argparse
 import csv
+import importlib.util
 import inspect
 import sys
 from dataclasses import dataclass, field
@@ -10,8 +11,11 @@ from pathlib import Path
 from xray_detector.domain.dataset import repair_mojibake
 from xray_detector.domain.training import (
     DEFAULT_LEARNING_RATE,
+    Augmentation,
     default_batch,
+    rfdetr_augmentation,
     rfdetr_resolution_error,
+    yolo_augmentation,
 )
 from xray_detector.infrastructure.dataset_store.json_io import atomic_write_json
 from xray_detector.infrastructure.dataset_store.yolo import read_classes
@@ -35,31 +39,19 @@ DEFAULT_SEED = 42
 #: träningen (TASK-118).
 DEFAULT_PATIENCE = 15
 
-#: YOLO:ts hyperparametrar för röntgenbilder (TASK-92).
+#: YOLO:ts träningsparametrar för röntgenbilder (TASK-92).
 #:
 #: Ultralytics default passar dåligt här: ``optimizer=auto`` väljer SGD eller
-#: AdamW utifrån epokantalet, så samma konfiguration kan ge olika optimerare;
-#: ``degrees=0`` tillåter ingen rotation trots att objekten ligger på godtycklig
-#: ledd; ``mosaic=1.0`` limmar ihop fyra bilder till scener som inte finns på
-#: riktigt; och ``hsv_s=0.7`` ändrar mättnaden kraftigt i en nästan gråskalig
-#: bild. Värdena skrivs också i manifestet, så en genomförd körning går att
-#: läsa av efteråt. Inlärningshastigheten (``lr0``) står utanför konstanten,
-#: eftersom den är justerbar i träningsvyn (TASK-162).
-YOLO_HYPERPARAMETERS = {
+#: AdamW utifrån epokantalet, så samma konfiguration kan ge olika optimerare.
+#: Värdena skrivs också i manifestet, så en genomförd körning går att läsa av
+#: efteråt. Inlärningshastigheten (``lr0``) står utanför konstanten, eftersom
+#: den är justerbar i träningsvyn (TASK-162), och augmentationen likaså, för
+#: den är justerbar per modellfamilj (TASK-177).
+YOLO_TRAINING_PARAMETERS = {
     "optimizer": "AdamW",
     "cos_lr": True,
     "seed": DEFAULT_SEED,
     "deterministic": True,
-    "mosaic": 0.3,
-    "close_mosaic": 15,
-    "degrees": 30,
-    "translate": 0.1,
-    "scale": 0.5,
-    "fliplr": 0.5,
-    "flipud": 0.0,
-    "hsv_h": 0.015,
-    "hsv_s": 0.2,
-    "hsv_v": 0.4,
 }
 
 #: RF-DETR:s bästa checkpoints i den ordning de föredras. checkpoint_best_total
@@ -140,6 +132,8 @@ class TrainArgs:
     imgsz: int = 640
     batch: int | None = None
     learning_rate: float = DEFAULT_LEARNING_RATE
+    #: bildvariationen per modellfamilj, som JSON på kommandoraden (TASK-177)
+    augmentation: Augmentation = field(default_factory=Augmentation)
     device: str = "cuda"
     family: str = "yolo"
     workers: int = DEFAULT_WORKERS
@@ -205,7 +199,8 @@ def _hyperparameters(args: TrainArgs) -> dict:
 
     YOLO:s värden är desamma som ``_train_yolo`` skickar, så manifestet visar
     vad körningen faktiskt använde i stället för vad ultralytics råkade
-    defaulta till.
+    defaulta till. Augmentationen kommer ur samma mappning som anropet
+    (TASK-177), så manifestet och träningen kan inte gå isär.
     """
     if args.family == "rfdetr":
         return {
@@ -213,8 +208,13 @@ def _hyperparameters(args: TrainArgs) -> dict:
             "num_workers": args.workers,
             "seed": args.seed,
             "lr": args.learning_rate,
+            **rfdetr_augmentation(args.augmentation),
         }
-    return {**YOLO_HYPERPARAMETERS, "lr0": args.learning_rate}
+    return {
+        **YOLO_TRAINING_PARAMETERS,
+        **yolo_augmentation(args.augmentation),
+        "lr0": args.learning_rate,
+    }
 
 
 def _write_manifest(args: TrainArgs, run_dir: Path, state: _RunState) -> None:
@@ -360,6 +360,11 @@ def main() -> None:
         default=DEFAULT_LEARNING_RATE,
         help="Inlärningshastighet; låg default för små dataset (TASK-162)",
     )
+    parser.add_argument(
+        "--augmentation",
+        default="",
+        help="Bildvariationen som JSON; familjens default när det inte anges (TASK-177)",
+    )
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--family", default="yolo", choices=["yolo", "rfdetr"])
     parser.add_argument(
@@ -391,7 +396,11 @@ def main() -> None:
         default="",
         help="Basmodellens visningsnamn, ärvt vid vidareträning (TASK-108)",
     )
-    args = TrainArgs(**vars(parser.parse_args()))
+    values = vars(parser.parse_args())
+    # augmentationen kommer som JSON från GUI:t och tolkas innan args byggs,
+    # så TrainArgs bara bär det tolkade värdet (TASK-177)
+    augmentation = Augmentation.from_json(values.pop("augmentation"))
+    args = TrainArgs(**values, augmentation=augmentation)
     if args.batch is None:
         args.batch = default_batch(args.family)
     if args.family == "rfdetr":
@@ -400,6 +409,16 @@ def main() -> None:
         error = rfdetr_resolution_error(args.imgsz)
         if error is not None:
             print(f"Fel: {error}", file=sys.stderr, flush=True)
+            raise SystemExit(2)
+        # samma avvisning som träningsvyn gör, så CLI:t får ett tydligt fel i
+        # stället för en traceback ur datasetbygget (TASK-177)
+        if args.augmentation.custom and importlib.util.find_spec("albumentations") is None:
+            print(
+                "Fel: anpassad augmentation kräver albumentations-paketet "
+                "(uv sync --extra rfdetr)",
+                file=sys.stderr,
+                flush=True,
+            )
             raise SystemExit(2)
     args.output_path = _output_path(args.output)
     args.started = datetime.now(UTC)
@@ -451,7 +470,8 @@ def _train_yolo(args: TrainArgs, device, progress: ProgressReporter) -> Path:
         patience=args.overfitting_patience if args.overfitting_guard == "on" else 0,
         # inlärningshastigheten är justerbar i träningsvyn (TASK-162)
         lr0=args.learning_rate,
-        **YOLO_HYPERPARAMETERS,
+        **YOLO_TRAINING_PARAMETERS,
+        **yolo_augmentation(args.augmentation),
     )
     return args.output_path / YOLO_RUN_DIR
 
@@ -495,7 +515,9 @@ def _train_rfdetr(args: TrainArgs, device) -> Path:
     där (TASK-91, TASK-107). num_workers och seed sätts explicit: paketet
     defaultar till 2 arbetare, vilket svälter GPU:n på ett stort dataset, och
     till ingen seed alls, vilket gör körningen omöjlig att göra om.
-    early_stopping är paketets egen mekanism (TASK-118).
+    early_stopping är paketets egen mekanism (TASK-118). Augmentationen följer
+    med som scale_jitter och, när anpassad augmentation är vald, aug_config
+    (TASK-177).
     """
     # rfdetr är ett valfritt extra, så det importeras först vid träningen
     from xray_detector.infrastructure.detectors.rfdetr_detector import (  # noqa: PLC0415
@@ -517,6 +539,9 @@ def _train_rfdetr(args: TrainArgs, device) -> Path:
         "early_stopping_patience": args.overfitting_patience,
         # rfdetr:s egen nyckel för inlärningshastigheten (TASK-162)
         "lr": args.learning_rate,
+        # scale_jitter och aug_config; aug_config bara när anpassad
+        # augmentation är vald (TASK-177)
+        **rfdetr_augmentation(args.augmentation),
     }
     kwargs = {k: v for k, v in wanted.items() if k in params or _varkw(params)}
     run_dir = args.output_path / RFDETR_RUN_DIR

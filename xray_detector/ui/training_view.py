@@ -48,7 +48,9 @@ from xray_detector.ui.colors import MUTED_TEXT
 from xray_detector.ui.model_combo import ModelComboBox
 from xray_detector.ui.settings_dialog import (
     TRAIN_RATIO_KEY,
+    AugmentationSection,
     TrainingScheduleSection,
+    augmentation,
     settings_button,
     train_ratio,
 )
@@ -167,8 +169,15 @@ class TrainingView(QWidget):
         return header
 
     def _settings_sections(self) -> list:
-        """Träningsschemat; andelen train/val ställs in i Dataset-kortet (TASK-7, TASK-103)."""
-        return [TrainingScheduleSection(self.settings)]
+        """Träningsschemat och bildvariationen (TASK-7, TASK-103, TASK-177).
+
+        Andelen train/val ställs i stället in i Dataset-kortet. Augmentationen
+        får vald familj, så fälten som familjen inte kan använda är avstängda.
+        """
+        return [
+            TrainingScheduleSection(self.settings),
+            AugmentationSection(self.settings, self._family()),
+        ]
 
     def _build_settings(self) -> FormCard:
         """Träningsinställningarna i ett kort med maxbredd (TASK-82)."""
@@ -421,6 +430,7 @@ class TrainingView(QWidget):
             return
         family = spec.family
         ratio = train_ratio(self.settings)
+        aug = augmentation(self.settings)
         if family == "rfdetr":
             if importlib.util.find_spec("rfdetr") is None:
                 self.status_changed.emit(
@@ -432,6 +442,14 @@ class TrainingView(QWidget):
             error = rfdetr_resolution_error(self.imgsz_spin.value())
             if error is not None:
                 self.status_changed.emit(error)
+                return
+            # den egna augmentationspipelinen är ett valfritt extra, så den
+            # avvisas här i stället för att krascha i träningsprocessen (TASK-177)
+            if aug.custom and importlib.util.find_spec("albumentations") is None:
+                self.status_changed.emit(
+                    "Anpassad augmentation kraver albumentations-paketet "
+                    "(uv sync --extra rfdetr)"
+                )
                 return
 
         def export() -> Path:
@@ -448,6 +466,7 @@ class TrainingView(QWidget):
             imgsz=self.imgsz_spin.value(),
             batch=self.batch_spin.value(),
             learning_rate=self.lr_spin.value(),
+            augmentation=aug,
             family=family,
             overfitting_guard=self.overfitting_check.isChecked(),
             name=self._trained_name(spec, now),
