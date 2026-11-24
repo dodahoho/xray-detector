@@ -7,7 +7,7 @@ status: Done
 assignee:
   - '@vibe'
 created_date: '2026-11-19T09:27:00Z'
-updated_date: '2026-11-24T09:06:00Z'
+updated_date: '2026-11-24T09:51:00Z'
 labels: []
 dependencies: []
 priority: high
@@ -96,18 +96,24 @@ Implementerat:
 Verifiering: tests/test_training_augmentation.py (17 tester) täcker mappningen per familj, CLI-överföringen, manifestet, vyns familjeväxling, sparandet i settings och avvisandet utan albumentations. Hela sviten: 1062 passed, 1 skipped. ruff check utan anmärkning.
 
 Avgränsning: rfdetr:s augmentation_backend (kornia) exponeras inte. Det ändrar inte vilka transforms som finns, saknar HueSaturationValue och skulle låta vyn visa fält som tyst ignoreras; pipelinen byggs för paketets standardbackend (albumentations).
+
+Rättelse efter granskning: rfdetr:s egen torchvision-väg har en horisontell spegling (RandomHorizontalFlip p=0.5) som går att slå av utan albumentations, genom att skicka aug_config={} i stället för None. Den exponerades inte, så vyn visade bara scale_jitter för RF-DETR. Vertikal spegling finns däremot inte alls i rfdetr:s egen väg: den kräver albumentations eller kornia, och det ska framgå av vyn i stället för att fältet bara är avstängt.
+
+Rättat: Augmentation.native_flip styr rfdetr:s egen horisontella spegling. rfdetr_augmentation() skickar aug_config={} när den är avstängd och anpassad pipeline inte är vald, vilket hoppar över RandomHorizontalFlip utan albumentations. Vyn har kryssrutan Horisontell spegling (p=0.5), avstängd när egen pipeline är vald eftersom fälten då tar över, och hinten säger att vertikal spegling, rotation och exakta sannolikheter kräver egen pipeline.
+
+Verifierat mot rfdetr 1.11.2: make_coco_transforms('train', 640, aug_config=None) ger [RandomSelect, RandomHorizontalFlip, ToImage, ToDtype, Normalize], aug_config={} ger [RandomSelect, ToImage, ToDtype, Normalize], och ingen albumentations behövs. Testerna utökade till 19 i tests/test_training_augmentation.py; hela sviten 1064 passed, 1 skipped.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
-Augmentationen är nu en egen, familjemedveten uppsättning i stället för en fast YOLO-konstant. Augmentation i domain/training.py bär de familjeneutrala fälten (spegling, rotation, omskalning, förskjutning, skevning, perspektiv och färg) plus det bara YOLO kan (mosaic, close_mosaic, mixup, cutmix, copy_paste) och det bara RF-DETR kan (scale_jitter och en egen albumentations-pipeline). Defaultvärdena är TASK-92:s YOLO-värden, så en körning utan egna val beter sig som förut.
+Augmentationen är en egen, familjemedveten uppsättning i stället för en fast YOLO-konstant. Augmentation i domain/training.py bär de familjeneutrala fälten (spegling, rotation, omskalning, förskjutning, skevning, perspektiv och färg) plus det bara YOLO kan (mosaic, close_mosaic, mixup, cutmix, copy_paste) och det bara RF-DETR kan (scale_jitter, native_flip och en egen albumentations-pipeline). Defaultvärdena är TASK-92:s YOLO-värden, så en körning utan egna val beter sig som förut.
 
-yolo_augmentation() och rfdetr_augmentation() mappar samma uppsättning till ramverkens egna namn, och både model.train-anropet och manifestets hyperparameters byggs ur dem, så det som står i manifestet är det körningen faktiskt använde. RF-DETR:s aug_config byggs bara när användaren väljer egen pipeline, eftersom albumentations är ett valfritt extra: annars behåller paketet sin egen torchvision-väg. Albumentations gränser räknas om från YOLO:s andelar (nyans x 180, mättnad och ljushet x 255).
+yolo_augmentation() och rfdetr_augmentation() mappar samma uppsättning till ramverkens egna namn, och både model.train-anropet och manifestets hyperparameters byggs ur dem, så det som står i manifestet är det körningen faktiskt använde. RF-DETR:s egen torchvision-väg har bara omskalning och horisontell spegling med fast sannolikhet 0.5: speglingen styrs med kryssrutan Horisontell spegling och stängs av med en tom aug_config, alltså utan albumentations. Vertikal spegling, rotation och exakta sannolikheter kräver den egna pipelinen, som bygger aug_config och därför kräver albumentations-extra:t; det står i vyns hint i stället för att fälten bara är avstängda. Albumentations gränser räknas om från YOLO:s andelar (nyans x 180, mättnad och ljushet x 255).
 
 Träningsvyns inställningar har en augmentationssektion som visar vald familjs parametrar och stänger av resten i stället för att dölja dem, så värdena finns kvar när familjen byts tillbaka. Uppsättningen sparas som JSON i training/augmentation och följer med träningsprocessen på kommandoraden. En RF-DETR-körning med egen pipeline avvisas med ett tydligt fel i statusraden när albumentations saknas, och train_task avvisar samma sak med kod 2 från CLI:t. rfdetr-extra:t installerar nu rfdetr[train,augment].
 
-Verifiering: 17 nya tester i tests/test_training_augmentation.py täcker mappningen per familj, överföringen till träningsprocessen, manifestet, vyns familjeväxling, sparandet i settings och avvisandet utan albumentations. Hela sviten: 1062 passed, 1 skipped. ruff check utan anmärkning. docs/beteende.md och docs/arkitektur.md är uppdaterade.
+Verifiering: 19 tester i tests/test_training_augmentation.py täcker mappningen per familj, överföringen till träningsprocessen, manifestet, vyns familjeväxling, sparandet i settings och avvisandet utan albumentations. Mappningen är dessutom körd mot rfdetr 1.11.2: aug_config=None ger RandomHorizontalFlip i träningspipelinen, aug_config={} ger ingen, utan albumentations installerat. Hela sviten: 1064 passed, 1 skipped. ruff check utan anmärkning. docs/beteende.md och docs/arkitektur.md är uppdaterade.
 
 Risk och uppföljning: augmentationsvärdena är inte omtränade mot datasetet, så de är en utgångspunkt och inte en optimerad konfiguration. rfdetr:s augmentation_backend (kornia) exponeras medvetet inte: det ändrar inte vilka transforms som finns, saknar HueSaturationValue och skulle låta vyn visa fält som tyst ignoreras.
 <!-- SECTION:FINAL_SUMMARY:END -->
