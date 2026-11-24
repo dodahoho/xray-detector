@@ -94,4 +94,5 @@ uv run ruff check --fix .
 - [docs/beteende.md](docs/beteende.md) – lägen, videokälla, inställningar, GUI och tangentbord
 - [docs/rapporter/bildvariationer.md](docs/rapporter/bildvariationer.md) – utvärdering av syntetiska bildvariationer vid ett tiotal bildpar, med YOLO26 medium
 - [docs/rapporter/bildvariationer-rfdetr.md](docs/rapporter/bildvariationer-rfdetr.md) – samma utvärdering med RF-DETR large dvxray
+- [docs/rapporter/basmodell-rfdetr.md](docs/rapporter/basmodell-rfdetr.md) – RF-DETR large mot RF-DETR large dvxray som basmodell vid ett litet dataset
 - [docs/historik/specs.md](docs/historik/specs.md) – den ursprungliga kravspecifikationen
