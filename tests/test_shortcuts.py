@@ -41,6 +41,10 @@ def window(qapp, tmp_path):
     window.show()
     window.activateWindow()
     qapp.processEvents()
+    # standardmodellen laddas när vyn visas; vänta in den så statusraderna
+    # från laddningen inte hamnar i testets lyssnare (TASK-180)
+    window.detection_view.wait_for_background()
+    qapp.processEvents()
     yield window
     window.detection_view.wait_for_background()
     window.close()
@@ -349,6 +353,9 @@ class _FakeScheduler:
     def cancel(self) -> None:
         self.calls.append("scheduler")
 
+    def stop(self) -> None:
+        pass
+
 
 class _FakeTrainingService:
     def __init__(self, calls: list) -> None:
@@ -359,6 +366,12 @@ class _FakeTrainingService:
 
     def cancel(self) -> None:
         self.calls.append("worker")
+
+    def is_busy(self) -> bool:
+        return False
+
+    def wait_for_export(self, timeout_ms: int = 10000) -> None:
+        pass
 
 
 def test_escape_aborts_training(qapp, window, monkeypatch):
@@ -548,14 +561,16 @@ def test_enter_in_a_field_confirms_the_field(qapp, window):
 def test_enter_closes_the_settings_dialog(qapp):
     """Enter väljer dialogens standardknapp, Stäng (TASK-116)."""
     dialog = SettingsDialog("Inställningar – Test", [])
+    closed: list = []
+    dialog.finished.connect(lambda _result: closed.append(True))
     dialog.show()
     qapp.processEvents()
 
     press(dialog, Qt.Key.Key_Return)
     qapp.processEvents()
 
-    assert not dialog.isVisible()
-    assert dialog.result() == QDialog.DialogCode.Rejected
+    # dialogen frigörs när den stängs (TASK-186), så finished är kvittot
+    assert closed == [True]
 
 
 def test_enter_extends_in_the_variation_dialog(qapp):

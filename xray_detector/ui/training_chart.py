@@ -1,21 +1,30 @@
-"""Graf över loss och mAP per epok i träningsvyn (TASK-45, TASK-155).
+"""Graf över loss och mAP per epok i träningsvyn (TASK-45, TASK-155, TASK-188).
 
 Loss och mAP har olika skalor, så de ritas i var sin graf med egen axel i
 stället för på en gemensam y-axel. Grafen ritas med QPainter och hämtar
 bakgrund, text och rutnät ur widgetens palett, så den följer appens ljusa och
 mörka tema. QtCharts är utfasat i Qt 6.8 och borttaget i 6.10 och används
-därför inte längre.
+därför inte längre. Marginaler, titel, rutnät och legend kommer från
+ChartBase, som delas med stapelgrafen.
 """
 
 from dataclasses import dataclass, field
-from math import ceil, floor, log10
+from math import ceil
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 
 from xray_detector.domain.training import EpochMetrics
 from xray_detector.ui import colors
+from xray_detector.ui.chart_base import (
+    LEGEND_LINE,
+    TICK_COUNT,
+    TICK_HEIGHT,
+    TICK_WIDTH,
+    ChartBase,
+    nice_step,
+)
 
 LOSS_TITLE = "Loss per epok"
 MAP_TITLE = "mAP per epok"
@@ -26,6 +35,7 @@ MIN_LOSS_SPAN = 0.1
 MIN_MAP_SPAN = 0.1
 MARKER_SIZE = 6.0
 AXIS_PADDING = 0.1
+MARGIN_BOTTOM = 56
 
 #: Seriefärgerna ligger fast och är valda för att synas mot både ljus och mörk
 #: bakgrund. Axlar, rutnät och text hämtas i stället ur paletten.
@@ -33,20 +43,6 @@ TRAIN_LOSS_COLOR = QColor(colors.TRAIN_LOSS_COLOR)
 VAL_LOSS_COLOR = QColor(colors.VAL_LOSS_COLOR)
 MAP50_COLOR = QColor(colors.MAP50_COLOR)
 MAP50_95_COLOR = QColor(colors.MAP50_95_COLOR)
-
-MARGIN_LEFT = 56
-MARGIN_RIGHT = 12
-MARGIN_TOP = 28
-MARGIN_BOTTOM = 56
-TICK_COUNT = 4
-NICE_STEPS = (1.0, 2.0, 2.5, 5.0, 10.0)
-TICK_HEIGHT = 14
-TICK_WIDTH = 60
-GRID_ALPHA = 60
-LEGEND_HEIGHT = 18
-LEGEND_LINE = 14
-LEGEND_GAP = 6
-MIN_FONT_SIZE = 7.0
 
 
 @dataclass
@@ -85,7 +81,7 @@ class Axis:
         return 0.0 if span <= 0 else (value - self.minimum) / span
 
 
-class LineChart(QWidget):
+class LineChart(ChartBase):
     """En graf med axlar, rutnät, polylinjer, markörer och legend."""
 
     def __init__(
@@ -96,15 +92,11 @@ class LineChart(QWidget):
         min_span: float,
         parent=None,
     ) -> None:
-        super().__init__(parent)
-        self.title = title
+        super().__init__(title, value_axis, margin_bottom=MARGIN_BOTTOM, parent=parent)
         self.series = series
         self.axis_x = Axis(EPOCH_AXIS)
         self.axis_y = Axis(value_axis)
         self._min_span = min_span
-        self.setMinimumHeight(160)
-        # grafen behöver inte mer höjd än så; loggen under får resten av vyn
-        self.setMaximumHeight(360)
 
     def fit(self) -> None:
         """Sätter axelintervallen så alla punkter syns, även en enda."""
@@ -119,52 +111,25 @@ class LineChart(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        palette = self.palette()
-        text = palette.color(QPalette.ColorRole.WindowText)
-        grid = QColor(text)
-        grid.setAlpha(GRID_ALPHA)
-        painter.fillRect(self.rect(), palette.color(QPalette.ColorRole.Base))
+        text, grid = self._prepare(painter)
         plot = self._plot_rect()
         self._draw_title(painter, text)
         self._draw_axes(painter, plot, text, grid)
         self._draw_series(painter, plot)
-        self._draw_legend(painter, text)
-
-    def _plot_rect(self) -> QRectF:
-        return QRectF(
-            MARGIN_LEFT,
-            MARGIN_TOP,
-            max(1.0, self.width() - MARGIN_LEFT - MARGIN_RIGHT),
-            max(1.0, self.height() - MARGIN_TOP - MARGIN_BOTTOM),
+        self._draw_legend(
+            painter,
+            text,
+            [(item.name, item.color) for item in self.series],
+            _draw_line_marker,
         )
 
-    def _draw_title(self, painter: QPainter, text: QColor) -> None:
-        font = QFont(self.font())
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(text)
-        painter.drawText(
-            QRectF(0, 0, self.width(), MARGIN_TOP),
-            Qt.AlignmentFlag.AlignCenter,
-            self.title,
-        )
-
-    def _draw_axes(self, painter: QPainter, plot: QRectF, text: QColor, grid: QColor) -> None:
-        painter.setFont(self._small_font())
-        painter.setPen(QPen(text, 1))
-        painter.drawLine(plot.topLeft(), plot.bottomLeft())
-        painter.drawLine(plot.bottomLeft(), plot.bottomRight())
+    def _draw_axes(
+        self, painter: QPainter, plot: QRectF, text: QColor, grid: QColor
+    ) -> None:
+        self._draw_axes_frame(painter, plot, text)
         for value in _ticks(self.axis_y):
             y = plot.bottom() - self.axis_y.fraction(value) * plot.height()
-            painter.setPen(QPen(grid, 1))
-            painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
-            painter.setPen(text)
-            painter.drawText(
-                QRectF(0, y - TICK_HEIGHT / 2, MARGIN_LEFT - 6, TICK_HEIGHT),
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                f"{value:.2f}",
-            )
+            self._draw_grid_line(painter, plot, y, text, grid, f"{value:.2f}")
         ticks_x = _ticks(self.axis_x)
         decimals = 0 if all(float(value).is_integer() for value in ticks_x) else 1
         for value in ticks_x:
@@ -179,15 +144,7 @@ class LineChart(QWidget):
             Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
             self.axis_x.title,
         )
-        painter.save()
-        painter.translate(MARGIN_LEFT / 2 - 6, plot.center().y())
-        painter.rotate(-90)
-        painter.drawText(
-            QRectF(-plot.height() / 2, -TICK_HEIGHT / 2, plot.height(), TICK_HEIGHT),
-            Qt.AlignmentFlag.AlignCenter,
-            self.axis_y.title,
-        )
-        painter.restore()
+        self._draw_value_axis_title(painter, plot)
 
     def _draw_series(self, painter: QPainter, plot: QRectF) -> None:
         for item in self.series:
@@ -202,36 +159,17 @@ class LineChart(QWidget):
             for point in points:
                 painter.drawEllipse(point, MARKER_SIZE / 2, MARKER_SIZE / 2)
 
-    def _draw_legend(self, painter: QPainter, text: QColor) -> None:
-        font = self._small_font()
-        painter.setFont(font)
-        metrics = QFontMetrics(font)
-        widths = [metrics.horizontalAdvance(item.name) + LEGEND_LINE + LEGEND_GAP
-                  for item in self.series]
-        x = (self.width() - (sum(widths) - LEGEND_GAP)) / 2
-        y = self.height() - LEGEND_HEIGHT / 2
-        for item, width in zip(self.series, widths, strict=True):
-            painter.setPen(QPen(item.color, 2))
-            painter.drawLine(QPointF(x, y), QPointF(x + LEGEND_LINE, y))
-            painter.setPen(text)
-            painter.drawText(
-                QPointF(x + LEGEND_LINE + LEGEND_GAP, y + metrics.ascent() / 2 - 1),
-                item.name,
-            )
-            x += width
-
     def _to_plot(self, point: tuple[float, float], plot: QRectF) -> QPointF:
         return QPointF(
             plot.left() + self.axis_x.fraction(point[0]) * plot.width(),
             plot.bottom() - self.axis_y.fraction(point[1]) * plot.height(),
         )
 
-    def _small_font(self) -> QFont:
-        font = QFont(self.font())
-        size = font.pointSizeF()
-        if size > 0:
-            font.setPointSizeF(max(MIN_FONT_SIZE, size - 1))
-        return font
+
+def _draw_line_marker(painter: QPainter, x: float, y: float, color: QColor) -> None:
+    """Legendmarkören för en linjeserie: ett litet streck."""
+    painter.setPen(QPen(color, 2))
+    painter.drawLine(QPointF(x, y), QPointF(x + LEGEND_LINE, y))
 
 
 class TrainingChart(QWidget):
@@ -297,12 +235,7 @@ def _ticks(axis: Axis) -> list[float]:
     span = axis.maximum - axis.minimum
     if span <= 0:
         return [axis.minimum]
-    raw = span / TICK_COUNT
-    magnitude = 10 ** floor(log10(raw))
-    step = next(
-        (candidate * magnitude for candidate in NICE_STEPS if candidate * magnitude >= raw),
-        NICE_STEPS[-1] * magnitude,
-    )
+    step = nice_step(span / TICK_COUNT)
     value = ceil(axis.minimum / step) * step
     ticks = []
     while value <= axis.maximum + step * 1e-9:

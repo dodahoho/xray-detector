@@ -71,8 +71,8 @@ Allt som går att klicka på går också att nå från tangentbordet. Genvägen 
 | Detektion | Alt+F eller Space Fånga bilder, Alt+H Hantera modeller, Alt+O Detektion av/på, Alt+G/Alt+N Försök igen (ström 1/2) |
 | Annotation | Alt+P eller Enter Spara till dataset (Enter i klassrutan lägger till klassen), Esc Avbryt, Ctrl++/Ctrl+- lägg till/ta bort klass |
 | Dataset | Enter öppnar markerat bildpar, Alt+U Utöka med bildvariationer, Alt+R Återställ till original, Alt+E Exportera COCO, Alt+Y Exportera YOLO, Alt+M Importera, Alt+B eller Del/Backspace Ta bort markerade, Alt+K Ta bort oanvända klasser |
-| Träning | Alt+R Starta träning (Alt+S Schemalägg träning när ett schema är valt), Alt+U Utvärdera valda, Alt+E Exportera modell, Alt+B Ta bort träning, Esc Avbryt |
-| Övrigt | F11 helskärm, Delete/Backspace tar bort markerad rektangel, Ctrl+hjul zoomar, Ctrl+drag panorerar |
+| Träning | Alt+R Starta träning (Alt+M Schemalägg träning när ett schema är valt), Alt+U Utvärdera valda, Alt+E Exportera modell, Alt+B Ta bort träning, Esc Avbryt |
+| Övrigt | F11 helskärm (kioskläget sparas och återställs vid nästa start), Delete/Backspace tar bort markerad rektangel, Ctrl+hjul zoomar, Ctrl+drag panorerar |
 
 Mnemonikbokstäverna är unika inom varje vy och krockar inte med flikraden, som alltid syns. En genväg som hör till en knapp på en flik som inte är aktiv utlöses inte: Qt aktiverar bara genvägar vars widget syns och är påslagen, och Esc/Ctrl++/Ctrl+-/Space/Enter/Del binds med `WindowShortcut` på vyn. Space vinner över ett inmatningsfält i detektionsvyn: `_CaptureKeyFilter` sitter på detektionsvyns fält och avvisar deras `ShortcutOverride` för Space, så tröskelfältet inte tar över tangenten. Filtret sitter på fälten i stället för på applikationen, så bara deras händelser går genom Python. Av samma skäl går en avstängd flik inte att nå med sin mnemonik.
 

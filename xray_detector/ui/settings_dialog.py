@@ -455,6 +455,8 @@ class SettingsDialog(QDialog):
     def __init__(self, title: str, sections: list[QWidget], parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
+        # stängda dialoger ska frigöras ur minnet (TASK-186)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         layout = QVBoxLayout(self)
         for section in sections:
             layout.addWidget(section)

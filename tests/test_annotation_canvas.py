@@ -168,3 +168,66 @@ def test_annotation_is_drawn_with_the_shared_class_color(qapp):
     }
 
     assert class_color("pistol").name() in drawn
+
+
+def test_a_drawn_rect_is_clipped_to_the_image(qapp):
+    """En ruta som dras utanför bilden kortas av mot bildens mått (TASK-183)."""
+    canvas = make_canvas(qapp)
+
+    drag(canvas, 50, 50, 400, 400)
+
+    rect = canvas.rects[0].rect
+    assert rect.x() >= 0 and rect.y() >= 0
+    assert rect.right() <= canvas.image.width()
+    assert rect.bottom() <= canvas.image.height()
+
+
+def test_a_resized_rect_stays_inside_the_image(qapp):
+    """Storleksändring klipper rutan mot bildens mått (TASK-183)."""
+    canvas = make_canvas(qapp)
+    drag(canvas, 50, 50, 100, 100)
+    rect = canvas.rects[0].rect
+    handle = QPointF(rect.right() * SCALE, rect.bottom() * SCALE)
+
+    canvas.mousePressEvent(
+        _mouse(QEvent.Type.MouseButtonPress, handle.x(), handle.y())
+    )
+    canvas.mouseMoveEvent(
+        _mouse(
+            QEvent.Type.MouseMove,
+            400,
+            400,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+    )
+    canvas.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, 400, 400))
+
+    assert rect.right() <= canvas.image.width()
+    assert rect.bottom() <= canvas.image.height()
+
+
+def test_a_click_without_movement_does_not_dirty_the_canvas(qapp):
+    """Ett rent klick på en ruta är ingen ändring (TASK-183)."""
+    canvas = make_canvas(qapp)
+    drag(canvas, 50, 50, 100, 100)
+    canvas.dirty = False
+
+    click(canvas, 75, 75)
+
+    assert canvas.selected is not None
+    assert not canvas.dirty
+
+
+def test_clear_hides_the_zoom_overlay_and_clears_the_selection(qapp):
+    """En tom canvas ska inte behålla zoomkontroll eller markering (TASK-183)."""
+    canvas = make_canvas(qapp)
+    drag(canvas, 50, 50, 100, 100)
+    assert canvas.zoom_overlay.isVisible()
+
+    canvas.clear()
+
+    assert canvas.image is None
+    assert canvas.rects == []
+    assert canvas.selected is None
+    assert not canvas.zoom_overlay.isVisible()

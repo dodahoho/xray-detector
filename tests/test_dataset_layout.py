@@ -205,3 +205,60 @@ def test_selection_keeps_the_pending_card_size(qapp, config, tmp_path, settings)
     view._on_thumb_clicked(view._thumbs[0])
 
     assert _card_geometry(view, "Osparade fångster") == before
+
+
+# --- Saknade bilder och samtidiga jobb (TASK-184) ---
+
+
+def test_a_missing_image_file_does_not_crash_the_list(qapp, config, service, settings):
+    """En bildfil som saknas ska ge en tom tumnagel, inte ett KeyError (TASK-184)."""
+    service.add_samples([_sample()])
+    (service.images_dir / "img_000001.png").unlink()
+
+    view = _built(config, service, settings)
+
+    assert view._thumbs, "kortet försvann när bilden saknades"
+
+
+def test_mutating_actions_are_blocked_while_a_job_runs(qapp, config, service, settings):
+    """Radering och klassrensning väntar tills exporten/importen är klar (TASK-184)."""
+
+    service.add_samples([_sample()])
+    view = _built(config, service, settings)
+    messages: list[str] = []
+    view.status_changed.connect(messages.append)
+    view._jobs.start("export", lambda: None, lambda _out: None, lambda _msg: None, lambda: None)
+
+    view._on_delete()
+    view._on_remove_unused_classes()
+    view._on_reset_synthetic()
+
+    assert messages == ["Ett bakgrundsjobb kör; vänta tills det är klart"] * 3
+    assert len(service.load_dataset()["images"]) == 1
+
+
+def test_the_job_runner_allows_only_one_job_at_a_time(qapp):
+    """Export, import och variationer får aldrig köra samtidigt (TASK-188)."""
+    import threading
+
+    from xray_detector.ui.dataset_jobs import JobRunner
+
+    runner = JobRunner()
+    release = threading.Event()
+    done: list = []
+
+    assert runner.start(
+        "första", lambda: release.wait(5), done.append, lambda _m: None, lambda: None
+    )
+    assert runner.is_busy()
+    assert runner.name() == "första"
+    assert not runner.start(
+        "andra", lambda: None, done.append, lambda _m: None, lambda: None
+    )
+
+    release.set()
+    runner.wait()
+    qapp.processEvents()
+
+    assert not runner.is_busy()
+    assert runner.name() == ""

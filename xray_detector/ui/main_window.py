@@ -86,6 +86,8 @@ class MainWindow(QMainWindow):
         self.training_view.status_changed.connect(self._show_status)
         self.dataset_view.open_annotation_requested.connect(self._on_open_from_dataset)
         self.dataset_view.status_changed.connect(self._show_status)
+        # en ändring i datasetvyn ska synas i träningsvyns översikt (TASK-186)
+        self.dataset_view.dataset_changed.connect(self.training_view.refresh_dataset_info)
         # en ändrad modellista slår igenom i båda modellväljarna (TASK-81)
         self.detection_view.models_changed.connect(self.training_view.refresh_models)
         # en borttagen träning försvinner ur väljarna och modellistan (TASK-119)
@@ -102,6 +104,8 @@ class MainWindow(QMainWindow):
         self.status_label = QLabel("Klar")
         self.status.addWidget(self.status_label)
 
+        # fönstrets läge före F11, så helskärmsavslut kan återställa det (TASK-186)
+        self._was_maximized = False
         self.fullscreen_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F11), self)
         self.fullscreen_shortcut.activated.connect(self._toggle_fullscreen)
 
@@ -117,17 +121,28 @@ class MainWindow(QMainWindow):
         )
 
     def show_window(self) -> None:
-        if self.settings.value("window/maximized", True, type=bool):
+        """Visar fönstret i läget det stängdes i (TASK-189).
+
+        Kioskläget (helskärm via F11) sparas för sig, så appen startar i
+        helskärm igen i stället för i ett vanligt fönster.
+        """
+        if self.settings.value("window/fullscreen", False, type=bool):
+            self.showFullScreen()
+        elif self.settings.value("window/maximized", True, type=bool):
             self.showMaximized()
         else:
             self.show()
 
     def _toggle_fullscreen(self) -> None:
+        """Växlar helskärm och återställer fönstrets tidigare läge (TASK-186)."""
         if self.isFullScreen():
-            self.showNormal()
-            self.showMaximized()
-        else:
-            self.showFullScreen()
+            if self._was_maximized:
+                self.showMaximized()
+            else:
+                self.showNormal()
+            return
+        self._was_maximized = self.isMaximized()
+        self.showFullScreen()
 
     def _confirm_unsaved(self) -> str:
         """Frågar om osparade annoteringar; returnerar 'save'/'discard'/'cancel'."""
@@ -153,7 +168,7 @@ class MainWindow(QMainWindow):
     def _on_tab_changed(self, index: int) -> None:
         if self._tab_guard or index == self._annotation_tab:
             return
-        if self.tabs.isTabEnabled(1) and not self._leave_annotation():
+        if self.tabs.isTabEnabled(self._annotation_tab) and not self._leave_annotation():
             # användaren ångrade sig: tillbaka till annoteringen
             self._tab_guard = True
             self.tabs.setCurrentIndex(self._annotation_tab)
@@ -178,9 +193,9 @@ class MainWindow(QMainWindow):
             if choice == "cancel":
                 return False
             if choice == "save":
-                # sparningen tar bort pending-gruppen när den lyckas
-                self.annotation_view.save()
-                return True
+                # sparningen tar bort pending-gruppen när den lyckas; avböjer
+                # användaren spara frågan stannar vyn kvar (TASK-183)
+                return self.annotation_view.save()
         self._end_annotation_session()
         return True
 
@@ -273,7 +288,9 @@ class MainWindow(QMainWindow):
                 event.ignore()
                 return
             worker.cancel()
-        if self.tabs.isTabEnabled(1) and self.annotation_view.is_dirty():
+            # processen ska vara klar innan fönstret rivs (TASK-186)
+            worker.wait_for_finish()
+        if self.tabs.isTabEnabled(self._annotation_tab) and self.annotation_view.is_dirty():
             choice = self._confirm_unsaved()
             if choice == "cancel":
                 event.ignore()
@@ -284,7 +301,8 @@ class MainWindow(QMainWindow):
                     event.ignore()
                     return
             else:
-                self.annotation_view.mark_clean()
+                # Kasta: den osparade fångsten ska bort, inte bara markeras ren
+                self.annotation_view.discard_pending()
         geometry = (self.normalGeometry() if self.isFullScreen() or self.isMaximized() else self.geometry())
         self.settings.setValue("window/x", geometry.x())
         self.settings.setValue("window/y", geometry.y())
@@ -293,6 +311,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue(
             "window/maximized", self.isMaximized() and not self.isFullScreen()
         )
+        # kioskläget sparas för sig, så nästa start kan återgå till helskärm
+        self.settings.setValue("window/fullscreen", self.isFullScreen())
         self.detection_view.save_settings()
         self.annotation_view.save_settings()
         self.training_view.save_settings()
@@ -305,5 +325,7 @@ class MainWindow(QMainWindow):
         self.dataset_view.wait_for_variations()
         self.training_view.history.wait_for_evaluation()
         self.detection_view.model_section.wait_for_download()
+        # schemaläggarens timer och det globala eventfiltret ska inte leva vidare
+        self.training_view.shutdown()
         self.detection_view.stop()
         super().closeEvent(event)

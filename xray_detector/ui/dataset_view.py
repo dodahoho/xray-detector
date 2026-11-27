@@ -1,9 +1,8 @@
-from datetime import datetime
 from pathlib import Path
 
 import cv2
-from PySide6.QtCore import QDate, QRectF, Qt, Signal
-from PySide6.QtGui import QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,13 +21,11 @@ from PySide6.QtWidgets import (
 from xray_detector.application.background_task import BackgroundTask
 from xray_detector.domain.capture import StreamFrame
 from xray_detector.domain.config import AppConfig
-from xray_detector.domain.dataset import capture_group, describe
+from xray_detector.domain.dataset import capture_group
 from xray_detector.domain.detection import Detection
 from xray_detector.infrastructure.dataset_store.export import export_coco, export_yolo
 from xray_detector.infrastructure.dataset_store.import_dataset import (
-    MODE_EXTEND,
     MODE_REPLACE,
-    MODES,
     import_yolo,
 )
 from xray_detector.infrastructure.dataset_store.pending import (
@@ -46,10 +43,28 @@ from xray_detector.ui.colors import (
     PENDING_COLOR,
     SELECTED_BORDER,
     SUBTLE_TEXT,
-    TEXT_DARK,
-    TEXT_LIGHT,
-    class_color,
 )
+from xray_detector.ui.dataset_cards import (
+    HEADER_MARGINS,
+    HEADER_OBJECT_NAME,
+    SYNTHETIC_ICON_PATH,
+    THUMB_HEIGHT,
+    TIME_BADGE_GAP,
+    UNKNOWN_DATE,
+    _ask_import_mode,
+    _capture_header,
+    _card_style,
+    _format_timestamp,
+    _header_style,
+    _header_text_style,
+    _image_text,
+    _mtime_timestamp,
+    _ordered_dates,
+    _pair_text,
+    _pairs,
+    _thumbnail_pixmap,
+)
+from xray_detector.ui.dataset_jobs import JobRunner
 from xray_detector.ui.flow_layout import FlowLayout
 from xray_detector.ui.image_utils import bgr_to_qimage
 from xray_detector.ui.settings_dialog import (
@@ -69,16 +84,9 @@ from xray_detector.ui.style import button
 from xray_detector.ui.theme_toggle import ThemeToggle
 from xray_detector.ui.variation_dialog import VariationDialog
 
-THUMB_HEIGHT = 170
-UNKNOWN_DATE = "Okänt datum"
 ALL_CLASSES = "Alla klasser"
 NO_MATCHES = "Inga bilder matchar filtret."
 DATE_FORMAT = "yyyy-MM-dd"
-HEADER_OBJECT_NAME = "captureHeader"
-# kortets egen marginal är 8, så 2 här ger den syntetiska ikonen 10 px luft
-# både upptill och till höger (TASK-120)
-HEADER_MARGINS = (6, 2, 6, 2)
-TIME_BADGE_GAP = 6
 ALL_IMAGES = "Alla bilder"
 ORIGINALS_ONLY = "Endast original"
 SYNTHETIC_ONLY = "Endast syntetiska"
@@ -87,205 +95,26 @@ IMAGE_TYPES = (
     ("original", ORIGINALS_ONLY),
     ("synthetic", SYNTHETIC_ONLY),
 )
-# ikonen finns färdig i rätt storlek, så korten slipper skala om den (TASK-120)
-SYNTHETIC_ICON_PATH = Path(__file__).parent / "assets" / "generated-20.png"
 # luften mellan utöka/återställ och exportknapparna, så grupperna syns var för sig
 BUTTON_GROUP_GAP = 24
 
-
-def _ordered_dates(by_date: dict[str, list], newest_first: bool) -> list[str]:
-    """Datumen i visningsordning; fångster utan datum hamnar sist (TASK-42)."""
-    dates = sorted((date for date in by_date if date), reverse=newest_first)
-    if "" in by_date:
-        dates.append("")
-    return dates
-
-
-def _format_timestamp(value: str | None) -> str:
-    """ISO-tid till lokal 'YYYY-MM-DD HH:MM:SS'; tom sträng om den saknas."""
-    if not value:
-        return ""
-    try:
-        moment = datetime.fromisoformat(value)
-    except ValueError:
-        return ""
-    if moment.tzinfo is not None:
-        moment = moment.astimezone()
-    return moment.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def _mtime_timestamp(path: Path) -> str:
-    """Fallback för äldre dataset: bildfilens egen tidsstämpel."""
-    try:
-        return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
-    except OSError:
-        return ""
-
-
-def _header_text_style(color: str) -> str:
-    """Tidsetiketten: bara färgen, så raden äger ram och bakgrund (TASK-66)."""
-    return f"color: {color}; background: transparent; border: none;"
-
-
-def _pairs(count: int) -> str:
-    """'1 syntetiskt bildpar' eller '2 syntetiska bildpar' (TASK-88)."""
-    if count == 1:
-        return "1 syntetiskt bildpar"
-    return f"{count} syntetiska bildpar"
-
-
-def _pair_text(count: int) -> str:
-    """'1 bildpar' eller '3 bildpar' till importens dialog och statusrad (TASK-159)."""
-    return "1 bildpar" if count == 1 else f"{count} bildpar"
-
-
-def _image_text(count: int) -> str:
-    """'1 bild' eller '3 bilder' till importens statusrad (TASK-159)."""
-    return "1 bild" if count == 1 else f"{count} bilder"
-
-
-def _ask_import_mode(parent: QWidget, pairs: int) -> str | None:
-    """Frågar vad importen ska göra med de befintliga bilderna (TASK-159).
-
-    Returnerar MODE_REPLACE, MODE_EXTEND eller None när användaren avbryter.
-    """
-    box = QMessageBox(parent)
-    box.setWindowTitle("Importera dataset")
-    box.setIcon(QMessageBox.Icon.Question)
-    box.setText(
-        f"Datasetet innehåller redan {_pair_text(pairs)}. "
-        "Vad ska importen göra med dem?"
-    )
-    replace = box.addButton(MODES[MODE_REPLACE], QMessageBox.ButtonRole.DestructiveRole)
-    extend = box.addButton(MODES[MODE_EXTEND], QMessageBox.ButtonRole.AcceptRole)
-    box.addButton("Avbryt", QMessageBox.ButtonRole.RejectRole)
-    box.setDefaultButton(extend)
-    box.exec()
-    clicked = box.clickedButton()
-    if clicked is replace:
-        return MODE_REPLACE
-    if clicked is extend:
-        return MODE_EXTEND
-    return None
-
-
-def _header_style(color: str, background: str | None = None) -> str:
-    """Rubrikens stil; bara färgerna skiljer så rubriken behåller sin storlek (TASK-63).
-
-    Selektorn pekar på rubrikradens objectName, inte på QFrame: QLabel ärver
-    QFrame och skulle annars också få ram och bakgrund.
-    """
-    fill = f"background: {background}; " if background else ""
-    return (
-        f"#{HEADER_OBJECT_NAME} {{ font-weight: bold; color: {color}; "
-        f"{fill}border-radius: 3px; }}"
-    )
-
-
-def _card_style(color: str, dashed: bool = False) -> str:
-    """Kortets ram; samma bredd i alla lägen så kortet inte byter storlek (TASK-63).
-
-    Selektorn pekar på CaptureCard, inte på QFrame: rubrikraden och tidsetiketten
-    ärver annars kortets ram, eftersom QLabel ärver QFrame.
-    """
-    line = "dashed" if dashed else "solid"
-    return f"CaptureCard {{ border: 1px {line} {color}; border-radius: 8px; }}"
-
-
-def _badge(name: str, parent: QWidget) -> QLabel:
-    """Klassmärke i rubrikraden, färgat med klassens färg (TASK-66)."""
-    color = class_color(name)
-    text_color = TEXT_DARK if color.lightness() > 140 else TEXT_LIGHT
-    badge = QLabel(name, parent)
-    badge.setStyleSheet(
-        f"QLabel {{ background: {color.name()}; color: {text_color}; "
-        "border-radius: 6px; padding: 1px 6px; font-weight: bold; }"
-    )
-    return badge
-
-
-def _synthetic_icon(variation: dict | list, parent: QWidget) -> QLabel:
-    """Ikon som visar att bildparet är syntetiskt genererat (TASK-88, TASK-120).
-
-    Tooltipen anger vilka variationer som skapade paret, så en rotation går att
-    skilja från en spegling utan att öppna datasetets metadata. En bild kan bära
-    flera variationer samtidigt (TASK-106).
-    """
-    icon = QLabel(parent)
-    icon.setPixmap(QPixmap(str(SYNTHETIC_ICON_PATH)))
-    icon.setToolTip(f"Syntetisk variation: {describe(variation)}")
-    return icon
-
-
-def _capture_header(
-    text: str,
-    color: str,
-    parent: QWidget,
-    classes: tuple[str, ...] = (),
-    synthetic: dict | list | None = None,
-) -> tuple[QWidget, QLabel]:
-    """Rubrikrad med tid, klassmärken och den syntetiska ikonen (TASK-66, TASK-68, TASK-88).
-
-    Raden bär färgen och bakgrunden, så markeringen täcker både tiden och
-    märkena. Texten är densamma i alla lägen, så märkena hamnar strax efter
-    tidsangivelsen och kortet behåller sin storlek när fångsten markeras.
-    Märkena får extra luft mot tiden men sitter tätt ihop inbördes. Den
-    syntetiska ikonen ligger sist i raden, alltså i kortets övre högra hörn
-    (TASK-120).
-    """
-    row = QFrame(parent)
-    row.setObjectName(HEADER_OBJECT_NAME)
-    row.setStyleSheet(_header_style(color))
-    row.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-    row.ensurePolished()
-    layout = QHBoxLayout(row)
-    layout.setContentsMargins(*HEADER_MARGINS)
-    layout.setSpacing(4)
-    label = QLabel(text, row)
-    label.setStyleSheet(_header_text_style(color))
-    layout.addWidget(label)
-    if classes:
-        layout.addSpacing(TIME_BADGE_GAP)
-    for name in classes:
-        layout.addWidget(_badge(name, row))
-    layout.addStretch(1)
-    if synthetic is not None:
-        layout.addWidget(_synthetic_icon(synthetic, row))
-    return row, label
-
-
-def _thumbnail_pixmap(
-    thumb: QImage,
-    annotations: list[dict],
-    source_height: int,
-) -> QPixmap:
-    """Tumnageln med bildens detektioner inritade (TASK-64, TASK-149).
-
-    Bilden är redan nedskalad i arbetstråden. Ritas efter nedskalningen, så
-    ramen blir lika tunn på alla bilder. Skalan är tumnagelns höjd delad med
-    originalbildens, vilket gäller båda axlarna eftersom skalningen behåller
-    bildförhållandet.
-    """
-    pixmap = QPixmap.fromImage(thumb)
-    if not annotations or source_height <= 0:
-        return pixmap
-    scale = pixmap.height() / source_height
-    painter = QPainter(pixmap)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-    pen = QPen()
-    pen.setWidth(2)
-    for annotation in annotations:
-        x, y, width, height = annotation["bbox"]
-        pen.setColor(class_color(annotation["class_name"]))
-        painter.setPen(pen)
-        painter.drawRect(QRectF(x * scale, y * scale, width * scale, height * scale))
-    painter.end()
-    return pixmap
+__all__ = [
+    "BUTTON_GROUP_GAP",
+    "HEADER_MARGINS",
+    "HEADER_OBJECT_NAME",
+    "SYNTHETIC_ICON_PATH",
+    "THUMB_HEIGHT",
+    "TIME_BADGE_GAP",
+    "UNKNOWN_DATE",
+    "DatasetView",
+]
 
 
 class DatasetView(QWidget):
     open_annotation_requested = Signal(object)
     status_changed = Signal(str)
+    #: datasetet ändrades, så träningsvyns översikt ska räknas om (TASK-186)
+    dataset_changed = Signal()
 
     def __init__(self, config: AppConfig, dataset: DatasetStore, settings, parent=None) -> None:
         super().__init__(parent)
@@ -304,10 +133,10 @@ class DatasetView(QWidget):
         self._pending_by_group: dict[str, object] = {}
         self._refresh_task: BackgroundTask | None = None
         self._refresh_pending = False
-        self._export_task: BackgroundTask | None = None
+        # export, import och variationer delar en runner, så två jobb som rör
+        # datasetet aldrig kan köra samtidigt (TASK-188)
+        self._jobs = JobRunner()
         self._export_label = ""
-        self._import_task: BackgroundTask | None = None
-        self._variation_task: BackgroundTask | None = None
         self._data: dict | None = None
         self._date_bounds_ready = False
 
@@ -464,12 +293,7 @@ class DatasetView(QWidget):
 
     def _update_busy(self) -> None:
         """Stänger indikatorn först när ingen omladdning, export, import eller utökning pågår."""
-        if (
-            self._refresh_task is None
-            and self._export_task is None
-            and self._import_task is None
-            and self._variation_task is None
-        ):
+        if self._refresh_task is None and not self._jobs.is_busy():
             self.busy.stop()
 
     def wait_for_refresh(self, timeout_ms: int = 10000) -> None:
@@ -493,17 +317,18 @@ class DatasetView(QWidget):
 
     def _start_export(self, label: str, export) -> None:
         """Exporterar i en arbetstråd medan indikatorn visas (TASK-40)."""
-        if self._export_task is not None or self._import_task is not None:
+        if self._jobs.is_busy():
             return
         self._export_label = label
         self.busy.start(f"Exporterar {label}...")
         self._set_export_enabled(False)
-        task = BackgroundTask(lambda: export(self.config.export_dir))
-        task.succeeded.connect(self._on_export_done)
-        task.failed.connect(self._on_export_failed)
-        task.finished.connect(self._on_export_finished)
-        self._export_task = task
-        task.start()
+        self._jobs.start(
+            f"export {label}",
+            lambda: export(self.config.export_dir),
+            self._on_export_done,
+            self._on_export_failed,
+            self._on_export_finished,
+        )
 
     def _set_export_enabled(self, enabled: bool) -> None:
         self.export_coco_button.setEnabled(enabled)
@@ -516,14 +341,12 @@ class DatasetView(QWidget):
         self.status_changed.emit(f"Export av {self._export_label} misslyckades: {message}")
 
     def _on_export_finished(self) -> None:
-        self._export_task = None
         self._update_busy()
         self._set_export_enabled(True)
 
     def wait_for_export(self, timeout_ms: int = 10000) -> None:
-        """Väntar in en pågående export (tester och stängning)."""
-        if self._export_task is not None:
-            self._export_task.wait(timeout_ms)
+        """Väntar in ett pågående datasetjobb (tester och stängning)."""
+        self._jobs.wait(timeout_ms)
 
     def _on_import(self) -> None:
         """Importerar ett YOLO-dataset från disk (TASK-159).
@@ -532,7 +355,7 @@ class DatasetView(QWidget):
         är att återställa en tidigare export. Finns det redan bilder i
         datasetet får användaren välja att ersätta, utöka eller avbryta.
         """
-        if self._import_task is not None or self._export_task is not None:
+        if self._jobs.is_busy():
             return
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -551,12 +374,13 @@ class DatasetView(QWidget):
                 return
         self.busy.start("Importerar dataset...")
         self._set_import_enabled(False)
-        task = BackgroundTask(lambda: import_yolo(self.dataset_store, Path(path), mode))
-        task.succeeded.connect(self._on_import_done)
-        task.failed.connect(self._on_import_failed)
-        task.finished.connect(self._on_import_finished)
-        self._import_task = task
-        task.start()
+        self._jobs.start(
+            "import",
+            lambda: import_yolo(self.dataset_store, Path(path), mode),
+            self._on_import_done,
+            self._on_import_failed,
+            self._on_import_finished,
+        )
 
     def _existing_pairs(self) -> int:
         """Antal bildpar i datasetet just nu (TASK-159)."""
@@ -571,20 +395,19 @@ class DatasetView(QWidget):
         if result.skipped:
             message += f" ({result.skipped} filer gick inte att läsa)"
         self.status_changed.emit(message)
+        self.dataset_changed.emit()
         self.refresh()
 
     def _on_import_failed(self, message: str) -> None:
         self.status_changed.emit(f"Import misslyckades: {message}")
 
     def _on_import_finished(self) -> None:
-        self._import_task = None
         self._update_busy()
         self._set_import_enabled(True)
 
     def wait_for_import(self, timeout_ms: int = 10000) -> None:
-        """Väntar in en pågående import (tester och stängning)."""
-        if self._import_task is not None:
-            self._import_task.wait(timeout_ms)
+        """Väntar in ett pågående datasetjobb (tester och stängning)."""
+        self._jobs.wait(timeout_ms)
 
     def _on_add_variations(self) -> None:
         """Utökar datasetet med de variationer dialogen valt (TASK-88).
@@ -593,7 +416,7 @@ class DatasetView(QWidget):
         bildarbetet ligger i en arbetstråd eftersom varje variation skrivs som
         en egen bildfil.
         """
-        if self._variation_task is not None:
+        if self._jobs.is_busy():
             return
         pairs = self._original_pairs()
         if not pairs:
@@ -607,29 +430,29 @@ class DatasetView(QWidget):
             return
         self.busy.start("Skapar bildvariationer...")
         self._set_variation_enabled(False)
-        task = BackgroundTask(lambda: self.dataset_store.add_variations(settings))
-        task.succeeded.connect(self._on_variations_done)
-        task.failed.connect(self._on_variations_failed)
-        task.finished.connect(self._on_variations_finished)
-        self._variation_task = task
-        task.start()
+        self._jobs.start(
+            "variationer",
+            lambda: self.dataset_store.add_variations(settings),
+            self._on_variations_done,
+            self._on_variations_failed,
+            self._on_variations_finished,
+        )
 
     def _on_variations_done(self, added: int) -> None:
         self.status_changed.emit(f"Lade till {_pairs(added)} i datasetet")
+        self.dataset_changed.emit()
         self.refresh()
 
     def _on_variations_failed(self, message: str) -> None:
         self.status_changed.emit(f"Kunde inte skapa bildvariationer: {message}")
 
     def _on_variations_finished(self) -> None:
-        self._variation_task = None
         self._update_busy()
         self._set_variation_enabled(True)
 
     def wait_for_variations(self, timeout_ms: int = 10000) -> None:
-        """Väntar in en pågående utökning (tester och stängning)."""
-        if self._variation_task is not None:
-            self._variation_task.wait(timeout_ms)
+        """Väntar in ett pågående datasetjobb (tester och stängning)."""
+        self._jobs.wait(timeout_ms)
 
     def _set_variation_enabled(self, enabled: bool) -> None:
         self.variation_button.setEnabled(enabled)
@@ -637,6 +460,8 @@ class DatasetView(QWidget):
 
     def _on_reset_synthetic(self) -> None:
         """Raderar alla syntetiska bilder så bara originalen är kvar (TASK-88)."""
+        if self._refuse_while_busy():
+            return
         pairs = self._synthetic_pairs()
         if not pairs:
             self.status_changed.emit("Det finns inga syntetiska bilder att ta bort")
@@ -651,6 +476,7 @@ class DatasetView(QWidget):
             return
         self.dataset_store.delete_synthetic()
         self.status_changed.emit(f"Tog bort {_pairs(pairs)} från datasetet")
+        self.dataset_changed.emit()
         self.refresh()
 
     def _original_pairs(self) -> int:
@@ -909,7 +735,7 @@ class DatasetView(QWidget):
         for image in images:
             annotations = annotations_by_image.get(image["id"], [])
             pixmap = _thumbnail_pixmap(
-                decoded[image["id"]], annotations, int(image.get("height") or 0)
+                decoded.get(image["id"]), annotations, int(image.get("height") or 0)
             )
             thumb = Thumbnail(image["id"], key, pixmap)
             thumb.clicked.connect(self._on_thumb_clicked)
@@ -1090,7 +916,20 @@ class DatasetView(QWidget):
         if frames:
             self.open_annotation_requested.emit(frames)
 
+    def _busy_with_job(self) -> bool:
+        """Sant när ett export-, import- eller variationsjobb äger datasetet (TASK-184)."""
+        return self._jobs.is_busy()
+
+    def _refuse_while_busy(self) -> bool:
+        """Säger till och returnerar True när ett bakgrundsjobb kör (TASK-184)."""
+        if not self._busy_with_job():
+            return False
+        self.status_changed.emit("Ett bakgrundsjobb kör; vänta tills det är klart")
+        return True
+
     def _on_delete(self) -> None:
+        if self._refuse_while_busy():
+            return
         selected = [thumb for thumb in self._thumbs if thumb.selected]
         pending_ids = list(dict.fromkeys(t.group_id for t in selected if t.pending))
         ids = [t.image_id for t in selected if not t.pending]
@@ -1112,10 +951,13 @@ class DatasetView(QWidget):
         for group_id in pending_ids:
             remove_pending(self.config.data_dir, group_id)
         self.status_changed.emit(f"Tog bort {count} bildpar från datasetet")
+        self.dataset_changed.emit()
         self.refresh()
 
     def _on_remove_unused_classes(self) -> None:
         """Rensar klasslistan till de klasser som finns annoterade (TASK-109)."""
+        if self._refuse_while_busy():
+            return
         unused = self.dataset_store.unused_classes()
         if not unused:
             self.status_changed.emit("Alla klasser i datasetet används")
@@ -1131,4 +973,5 @@ class DatasetView(QWidget):
             return
         removed = self.dataset_store.remove_unused_classes()
         self.status_changed.emit(f"Tog bort {len(removed)} oanvända klasser")
+        self.dataset_changed.emit()
         self.refresh()

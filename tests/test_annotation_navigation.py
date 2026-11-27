@@ -192,3 +192,31 @@ def test_cancel_after_a_saved_pair_keeps_the_dataset(window):
 
     assert list_pending(window.dataset_store.root.parent) == []
     assert len(window.dataset_store.load_dataset()["images"]) == 1
+
+
+# --- Spara-frågan och stängning (TASK-183) ---
+
+
+def test_leaving_the_annotation_stays_when_the_save_is_declined(window, monkeypatch):
+    """Avböjer användaren spara-frågan stannar vyn kvar (TASK-183)."""
+    open_from_detection(window)
+    window.annotation_view.canvases[0].dirty = True
+    monkeypatch.setattr(window, "_confirm_unsaved", lambda: "save")
+    monkeypatch.setattr(
+        window.annotation_view, "save", lambda confirm_empty=True: False
+    )
+
+    assert window._leave_annotation() is False
+    assert window.tabs.isTabEnabled(window._annotation_tab)
+
+
+def test_closing_with_discard_removes_the_pending_capture(window, monkeypatch):
+    """Kasta vid stängning tar bort den osparade fångsten (TASK-183)."""
+    open_from_detection(window)
+    window.annotation_view.canvases[0].dirty = True
+    monkeypatch.setattr(window, "_confirm_unsaved", lambda: "discard")
+    assert window.annotation_view.pending_group_id is not None
+
+    window.close()
+
+    assert list_pending(window.config.data_dir) == []

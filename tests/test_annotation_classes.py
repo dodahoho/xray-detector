@@ -476,3 +476,24 @@ def test_the_class_dialog_opens_after_the_switch_from_the_dataset_view(
 
     assert seen == [(1, True)]
     assert window.annotation_view._class_names() == ["kniv"]
+
+
+# --- Markering rör inte den andra canvasen (TASK-183) ---
+
+
+def test_selecting_a_rect_does_not_change_the_class_in_the_other_canvas(
+    qapp, tmp_path, monkeypatch
+):
+    """Ett klick på en ruta får inte skriva över klasserna i den andra bilden."""
+    answer(monkeypatch, QMessageBox.StandardButton.No)
+    view, _ = make_view(tmp_path)
+    view.load_captures([capture("kniv"), capture("pistol")])
+    left, right = view.canvases
+    right.selected = right.rects[0]
+    right.dirty = False
+
+    view._on_selection_changed(left.rects[0])
+
+    assert right.rects[0].class_name == "pistol"
+    assert not right.dirty
+    assert view.class_combo.currentText() == "kniv"

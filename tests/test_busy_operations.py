@@ -413,7 +413,7 @@ def test_import_cancel_leaves_the_dataset_alone(
     view._on_import()
 
     assert messages == ["Importen avbröts"]
-    assert view._import_task is None
+    assert not view._jobs.is_busy()
     assert len(dataset_store.load_dataset()["images"]) == 2
 
 
@@ -453,7 +453,7 @@ def test_import_without_a_chosen_file_does_nothing(
     view._on_import()
 
     assert messages == []
-    assert view._import_task is None
+    assert not view._jobs.is_busy()
 
 
 def test_import_failure_is_reported(
