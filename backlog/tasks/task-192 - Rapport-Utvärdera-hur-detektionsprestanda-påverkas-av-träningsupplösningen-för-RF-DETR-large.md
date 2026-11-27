@@ -1,5 +1,5 @@
 ---
-id: TASK-179
+id: TASK-192
 title: >-
   Rapport - Utvärdera hur detektionsprestanda påverkas av träningsupplösningen
   för RF-DETR large

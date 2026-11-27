@@ -1,5 +1,5 @@
 ---
-id: TASK-178
+id: TASK-191
 title: >-
   Rapport - Utvärdera detektionsprestanda med RF-DETR large mot RF-DETR large
   dvxray som basmodell

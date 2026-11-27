@@ -1,5 +1,5 @@
 ---
-id: TASK-177
+id: TASK-190
 title: >-
   Utvärdering - Rätta driftläge, AP-beräkning, RF-DETR-split, stabilitetsfilter
   och vyetiketter
