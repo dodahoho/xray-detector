@@ -226,8 +226,15 @@ def adjust_color(
     contrast: float,
     brightness: float,
 ) -> tuple[np.ndarray, list[dict]]:
-    """Ändrar kontrast och ljusstyrka; annoteringarna ligger kvar."""
-    adjusted = cv2.convertScaleAbs(frame, alpha=contrast, beta=brightness)
+    """Ändrar kontrast och ljusstyrka; annoteringarna ligger kvar.
+
+    Värdena klipps mot [0, 255] i stället för att tas som absolutbelopp, så en
+    negativ ljusstyrka mörknar bilden i stället för att spegla täta
+    röntgenobjekt till ljusgrått (TASK-178).
+    """
+    adjusted = np.clip(
+        frame.astype(np.float32) * contrast + brightness, 0, 255
+    ).astype(np.uint8)
     return adjusted, [dict(annotation) for annotation in annotations]
 
 

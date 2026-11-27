@@ -23,7 +23,7 @@ import numpy as np
 
 from xray_detector.application import model_registry
 from xray_detector.application.training_history import TrainingRun
-from xray_detector.domain.dataset import group_images
+from xray_detector.domain.dataset import group_images, root_image
 from xray_detector.infrastructure.dataset_store.export import (
     SPLIT_RATIO,
     SPLIT_SEED,
@@ -34,11 +34,14 @@ from xray_detector.infrastructure.dataset_store.external import (
     IMAGE_SUFFIXES,
     read_dataset,
 )
+from xray_detector.infrastructure.dataset_store.image_io import read_image
+from xray_detector.infrastructure.dataset_store.json_io import atomic_write_json
 from xray_detector.infrastructure.training.metrics import (
     TARGET_RECALL,
     Prediction,
     Target,
     false_alarms_per_image,
+    filtered,
     mean_average_precision,
     recall_at,
     stability_summary,
@@ -116,29 +119,21 @@ def subset_images(
     split: str,
     ratio: float = SPLIT_RATIO,
     seed: int = SPLIT_SEED,
+    family: str = "yolo",
 ) -> list[dict]:
-    """Bilderna i den valda delmängden, med samma delning som exporten."""
+    """Bilderna i den valda delmängden, med samma delning som exporten.
+
+    RF-DETR:s export har tre delar, så val är ``valid`` ur samma 3-vägsdelning
+    som test kommer från. YOLO:s export har två delar och då är val den andra.
+    """
     images = dataset["images"]
     if split == "all":
         return list(images)
     if split == "test":
         return train_val_test_split(images, ratio, seed)["test"]
+    if family == "rfdetr":
+        return train_val_test_split(images, ratio, seed)["valid"]
     return train_val_split(images, ratio, seed)[1]
-
-
-def dataset_frames(
-    dataset: dict,
-    images_dir: Path,
-    split: str,
-    ratio: float = SPLIT_RATIO,
-    seed: int = SPLIT_SEED,
-) -> Iterator[tuple[str, np.ndarray, dict]]:
-    """Bildrutorna i en delmängd av datasetet, med bildens annoteringar."""
-    for image in subset_images(dataset, split, ratio, seed):
-        frame = cv2.imread(str(Path(images_dir) / image["file_name"]))
-        if frame is None:
-            continue
-        yield image["file_name"], frame, image
 
 
 def folder_frames(folder: Path) -> Iterator[tuple[str, np.ndarray, None]]:
@@ -146,7 +141,7 @@ def folder_frames(folder: Path) -> Iterator[tuple[str, np.ndarray, None]]:
     for path in sorted(Path(folder).iterdir()):
         if not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
             continue
-        frame = cv2.imread(str(path))
+        frame = read_image(path)
         if frame is None:
             continue
         yield path.name, frame, None
@@ -182,12 +177,20 @@ def view_labels(images: list[dict]) -> dict[int, str]:
 
     Appen fångar två strömmar per fångstögonblick, så bilderna i samma grupp är
     samma scen sedd från var sitt håll. Platsen i gruppen är därför bildens vy,
-    och en modell som faller på en vy syns bara när talen delas upp.
+    och en modell som faller på en vy syns bara när talen delas upp. Bara
+    ursprungsbilderna räknas: en syntetisk variation är samma vy som bilden den
+    skapades från och får därför ingen egen vy (TASK-190).
     """
+    by_id = {image["id"]: image for image in images}
     labels: dict[int, str] = {}
     for members in group_images(images).values():
-        for index, image in enumerate(sorted(members, key=lambda item: item["id"])):
+        originals = [image for image in members if not image.get("synthetic")]
+        for index, image in enumerate(sorted(originals, key=lambda item: item["id"])):
             labels[image["id"]] = f"vy {index + 1}"
+        for image in members:
+            if image.get("synthetic"):
+                root = root_image(image, by_id)
+                labels[image["id"]] = labels.get(root["id"], "vy 1")
     return labels
 
 
@@ -257,7 +260,7 @@ def evaluate_run(
     negativa bilderna.
     """
     split = split or default_split(run.family)
-    images = subset_images(dataset, split, ratio, seed)
+    images = subset_images(dataset, split, ratio, seed, run.family)
     class_index = _class_index(dataset)
     detector = (detector_factory or _default_detector)(run)
     views = view_labels(dataset["images"])
@@ -266,7 +269,7 @@ def evaluate_run(
     targets: list[Target] = []
     evaluated: list[dict] = []
     for image in images:
-        frame = cv2.imread(str(Path(images_dir) / image["file_name"]))
+        frame = read_image(Path(images_dir) / image["file_name"])
         if frame is None:
             continue
         predictions.append(_prediction(detector.detect(frame), class_index))
@@ -396,7 +399,11 @@ def evaluate_detections(
         },
     }
     if temporal:
-        report["stability"] = stability_summary(track_lengths(predictions))
+        # Stabiliteten mäts på det användaren ser, alltså efter tröskeln: annars
+        # håller 0.01-larm ihop spår som aldrig visas i detektionsvyn (TASK-190).
+        report["stability"] = stability_summary(
+            track_lengths([filtered(prediction, threshold) for prediction in predictions])
+        )
     return report
 
 
@@ -421,12 +428,14 @@ def evaluate_source(
             dataset, images_dir = read_dataset(source.path)
         if dataset is None:
             raise ValueError("Dataset-utvärderingen kräver ett dataset")
+        if images_dir is None:
+            raise ValueError("Dataset-utvärderingen kräver en bildkatalog")
         report = evaluate_run(
             run, dataset, images_dir, source.split, detector_factory, ratio, seed
         )
-    else:
+    elif source.kind in (SOURCE_FOLDER, SOURCE_VIDEO):
         if source.path is None:
-            raise ValueError(f"{SOURCE_LABELS.get(source.kind, source.kind)} saknar sökväg")
+            raise ValueError(f"{SOURCE_LABELS[source.kind]} saknar sökväg")
         frames = (
             video_frames(source.path)
             if source.kind == SOURCE_VIDEO
@@ -435,6 +444,8 @@ def evaluate_source(
         report = evaluate_detections(
             run, frames, detector_factory, temporal=source.temporal
         )
+    else:
+        raise ValueError(f"Okänd källtyp: {source.kind}")
     report["source"] = source.kind
     report["source_label"] = source.label
     return report
@@ -465,7 +476,7 @@ def compare_runs(
 def save_evaluation(run: TrainingRun, report: dict) -> Path:
     """Sparar rapporten i körningens katalog, så två körningar kan jämföras."""
     path = Path(run.run_dir) / EVALUATION_NAME
-    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(path, report)
     return path
 
 

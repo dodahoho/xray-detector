@@ -117,6 +117,18 @@ def test_an_empty_truth_gives_map_zero():
     ])["map50_95"] == 0.0
 
 
+def test_a_precision_dip_is_lifted_by_the_monotone_envelope():
+    """Ett falsklarm före träffarna får inte sänka AP under kurvans bästa precision."""
+    prediction = _prediction(
+        [[50, 50, 60, 60], [0, 0, 10, 10], [20, 0, 30, 10]],
+        [0.9, 0.8, 0.7],
+        [0, 0, 0],
+    )
+    target = _target([[0, 0, 10, 10], [20, 0, 30, 10]], [0, 0])
+
+    assert mean_average_precision([prediction], [target])["map50"] == pytest.approx(2 / 3)
+
+
 # --- Falsklarm (AC 3, 5) ---
 
 
@@ -134,6 +146,18 @@ def test_a_low_confidence_prediction_is_ignored_at_a_higher_threshold():
     assert match_counts(prediction, target, 0.5) == (0, 0, 1)
 
 
+def test_the_most_confident_box_gets_the_target_first():
+    """En svag ruta som ligger först i listan får inte stjäla facit (TASK-190)."""
+    prediction = _prediction(
+        [[0, 0, 10, 10], [0, 0, 9, 10]],  # svag först, säker sist
+        [0.3, 0.9],
+        [0, 0],
+    )
+    target = _target([[0, 0, 10, 10], [3, 0, 13, 10]], [0, 0])
+
+    assert match_counts(prediction, target, 0.2) == (2, 0, 0)
+
+
 def test_false_alarms_per_image_counts_every_box():
     predictions = [
         _prediction([[0, 0, 1, 1], [2, 2, 3, 3]], [0.9, 0.8], [0, 0]),
@@ -147,14 +171,21 @@ def test_false_alarms_per_image_without_images_is_zero():
     assert false_alarms_per_image([], 0.5) == 0.0
 
 
-def test_the_threshold_is_the_lowest_one_that_keeps_the_recall():
+def test_the_threshold_is_the_highest_one_that_keeps_the_recall():
     prediction = _prediction([[0, 0, 10, 10]], [0.4], [0])
     target = _target([[0, 0, 10, 10]], [0])
 
     threshold = threshold_for_recall([prediction], [target])
 
-    assert threshold <= 0.4
+    assert threshold == 0.4
     assert recall_at([prediction], [target], threshold) == 1.0
+
+
+def test_the_threshold_falls_back_to_the_lowest_step_when_the_recall_is_out_of_reach():
+    prediction = _prediction([[0, 0, 10, 10]], [0.9], [0])
+    target = _target([[0, 0, 10, 10], [20, 0, 30, 10]], [0, 0])
+
+    assert threshold_for_recall([prediction], [target]) == 0.01
 
 
 # --- Delmängder och vyer ---
@@ -178,6 +209,17 @@ def test_the_view_comes_from_the_position_in_the_capture_group():
     assert view_labels(images) == {1: "vy 1", 2: "vy 2", 3: "vy 1", 4: "vy 2"}
 
 
+def test_a_synthetic_variation_inherits_the_view_of_its_root():
+    """En variation är samma vy som bilden den skapades från (TASK-190)."""
+    images = [
+        {"id": 1, "group": 1},
+        {"id": 2, "group": 1},
+        {"id": 3, "group": 1, "synthetic": True, "source": 2},
+    ]
+
+    assert view_labels(images) == {1: "vy 1", 2: "vy 2", 3: "vy 2"}
+
+
 def test_the_subset_follows_the_export_split():
     images = [{"id": index, "group": index} for index in range(1, 11)]
     dataset = {"classes": ["kniv"], "images": images}
@@ -185,6 +227,22 @@ def test_the_subset_follows_the_export_split():
     assert len(subset_images(dataset, "all")) == 10
     assert len(subset_images(dataset, "val")) == 2
     assert len(subset_images(dataset, "test")) == 1
+
+
+def test_rfdetr_val_is_the_valid_part_of_the_three_way_split():
+    """RF-DETR:s val får inte vara train-delens bilder (TASK-190)."""
+    from xray_detector.infrastructure.dataset_store.export import train_val_test_split
+
+    images = [{"id": index, "group": index} for index in range(1, 11)]
+    dataset = {"classes": ["kniv"], "images": images}
+    splits = train_val_test_split(images)
+
+    valid = subset_images(dataset, "val", family="rfdetr")
+
+    assert [image["id"] for image in valid] == [image["id"] for image in splits["valid"]]
+    assert not {image["id"] for image in valid} & {
+        image["id"] for image in splits["train"]
+    }
 
 
 # --- Rapporten (AC 1, 2, 3, 4) ---
@@ -365,6 +423,18 @@ def test_the_report_is_saved_next_to_the_run(tmp_path):
 
 def test_a_run_without_a_saved_evaluation_returns_none(tmp_path):
     assert load_evaluation(_run(tmp_path)) is None
+
+
+def test_a_failed_save_keeps_the_previous_report(tmp_path):
+    """Rapporten skrivs atomiskt, så en trasig rapport inte lämnar halva filen (TASK-190)."""
+    run = _run(tmp_path)
+    save_evaluation(run, {"images": 4})
+
+    with pytest.raises(TypeError):
+        save_evaluation(run, {"images": object()})
+
+    assert load_evaluation(run) == {"images": 4}
+    assert not list(run.run_dir.glob("*.tmp"))
 
 
 def test_the_summary_names_the_views_and_the_false_alarms(tmp_path):
@@ -569,6 +639,35 @@ def test_a_flickering_detector_gives_short_tracks(tmp_path):
     assert report["stability"]["stable_share"] == 0.0
 
 
+class _WeakDetector:
+    """Larmar svagt i varje ruta och säkert bara i den första."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def detect(self, _frame):
+        self.calls += 1
+        detections = [Detection(0, 0, 5, 5, "kniv", 0.01)]
+        if self.calls == 1:
+            detections.append(Detection(20, 20, 25, 25, "kniv", 0.9))
+        return detections
+
+
+def test_stability_ignores_detections_below_the_threshold(tmp_path):
+    """Spårlängden ska mätas på det användaren ser, inte på 0.01-larm (TASK-190)."""
+    path = _write_video(tmp_path / "klipp.mp4", 6)
+
+    report = evaluate_detections(
+        _run(tmp_path),
+        video_frames(path, stride=1),
+        detector_factory=lambda _run: _WeakDetector(),
+        temporal=True,
+    )
+
+    assert report["stability"]["tracks"] == 1
+    assert report["stability"]["mean_length"] == 1.0
+
+
 def test_the_dataset_source_builds_the_map_report(tmp_path):
     dataset, images_dir = _write_dataset(tmp_path)
 
@@ -606,6 +705,20 @@ def test_a_dataset_source_without_a_dataset_is_an_error(tmp_path):
         evaluate_source(
             _run(tmp_path), EvaluationSource(kind=SOURCE_DATASET, split="all")
         )
+
+
+def test_a_dataset_source_without_an_image_folder_is_an_error(tmp_path):
+    dataset, _images_dir = _write_dataset(tmp_path)
+
+    with pytest.raises(ValueError):
+        evaluate_source(
+            _run(tmp_path), EvaluationSource(kind=SOURCE_DATASET, split="all"), dataset
+        )
+
+
+def test_an_unknown_source_kind_is_an_error(tmp_path):
+    with pytest.raises(ValueError):
+        evaluate_source(_run(tmp_path), EvaluationSource(kind="okand", path=tmp_path))
 
 
 def test_compare_runs_evaluates_every_run_against_the_same_source(tmp_path):
@@ -826,3 +939,31 @@ def _fake_report(run: TrainingRun) -> dict:
         "operating_point": {"target_recall": 0.95, "threshold": 0.01, "recall": 1.0},
         "false_alarms": {"images": 2, "total": 0, "per_image": 0.0},
     }
+
+
+def test_a_row_click_does_not_enable_the_evaluate_button_while_training(qapp, tmp_path):
+    """Ett radklick får inte kringgå GPU-spärren (TASK-181)."""
+    from PySide6.QtCore import Qt
+
+    from xray_detector.ui.training_history import CHECK_COLUMN, TrainingHistoryView
+
+    _history_run(tmp_path)
+    view = TrainingHistoryView(tmp_path / "trained", _StubDataset(tmp_path / "images"))
+    view.table.item(0, CHECK_COLUMN).setCheckState(Qt.CheckState.Checked)
+    view.set_training_active(True)
+
+    view.table.selectRow(0)
+
+    assert not view.evaluate_button.isEnabled()
+
+
+def test_a_row_click_does_not_enable_the_evaluate_button_without_checks(qapp, tmp_path):
+    """Utan ibockade körningar finns inget att jämföra (TASK-181)."""
+    from xray_detector.ui.training_history import TrainingHistoryView
+
+    _history_run(tmp_path)
+    view = TrainingHistoryView(tmp_path / "trained", _StubDataset(tmp_path / "images"))
+
+    view.table.selectRow(0)
+
+    assert not view.evaluate_button.isEnabled()

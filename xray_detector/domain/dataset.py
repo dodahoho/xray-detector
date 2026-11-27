@@ -83,6 +83,25 @@ def root_image(image: dict, by_id: dict[int, dict]) -> dict:
     return current
 
 
+def names_from_dict(names: dict) -> list[str]:
+    """Klassnamnen i indexordning ur en dict, med platshållare för saknade index.
+
+    Ultralytics skriver ``{0: 'a', 1: 'b'}``, men en fil kan vara 1-baserad
+    eller gles. Nycklarna sorteras numeriskt och ett saknat index behåller sin
+    plats, så ett klassindex i en label-fil pekar på rätt namn (TASK-187).
+    """
+    indexed: dict[int, str] = {}
+    for key, value in names.items():
+        try:
+            index = int(key)
+        except (TypeError, ValueError):
+            continue
+        indexed[index] = repair_mojibake(str(value))
+    if not indexed:
+        return []
+    return [indexed.get(index, str(index)) for index in range(max(indexed) + 1)]
+
+
 def group_images(images: list[dict]) -> dict[object, list[dict]]:
     """Bilderna grupperade per fångstgrupp (bildpar).
 

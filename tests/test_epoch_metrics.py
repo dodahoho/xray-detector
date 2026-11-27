@@ -536,3 +536,24 @@ def test_worker_finds_the_event_after_a_progress_bar(qapp, tmp_path):
     assert [metrics.epoch for metrics in epochs] == [1]
     assert "  1/2  2.2it/s" in lines
     assert any(line.startswith("Epok 1/2") for line in lines)
+
+
+def test_inf_is_not_a_metric():
+    """Ett oändligt värde får inte gå vidare till JSON (TASK-187)."""
+    from xray_detector.infrastructure.training.epoch_metrics import parse_yolo_row
+
+    metrics = parse_yolo_row({"epoch": "1", "metrics/mAP50(B)": "inf"}, 10)
+
+    assert metrics.map50 is None
+
+
+def test_the_last_row_without_a_newline_is_read(tmp_path):
+    """En fil som slutar utan radbrytning ska ändå ge sin sista epok (TASK-187)."""
+    from xray_detector.infrastructure.training.epoch_metrics import read_epoch_history
+
+    path = tmp_path / "results.csv"
+    path.write_text("epoch,metrics/mAP50(B)\n1,0.5", encoding="utf-8")
+
+    epochs = read_epoch_history(path, "yolo", 10)
+
+    assert [epoch.map50 for epoch in epochs] == [0.5]

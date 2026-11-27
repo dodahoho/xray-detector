@@ -44,7 +44,8 @@ def _number(value) -> float | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return None if math.isnan(number) else number
+    # inf och -inf går inte att spara i JSON och säger inget om träningen
+    return number if math.isfinite(number) else None
 
 
 def _loss(row: dict, prefix: str) -> float | None:
@@ -210,7 +211,7 @@ class MetricsTail:
         #: Sant när den senaste läsningen började om från filens början
         self.rewound = False
 
-    def read_new_rows(self) -> list[dict[str, str]]:
+    def read_new_rows(self, final: bool = False) -> list[dict[str, str]]:
         self.rewound = False
         try:
             size = self.path.stat().st_size
@@ -234,6 +235,10 @@ class MetricsTail:
             return []
         lines = (self._partial + chunk).split(b"\n")
         self._partial = lines.pop()
+        if final and self._partial:
+            # filen slutar utan radbrytning: sista raden är ändå komplett (TASK-187)
+            lines.append(self._partial)
+            self._partial = b""
         rows: list[dict[str, str]] = []
         for raw in lines:
             line = raw.decode("utf-8", errors="replace").strip("\r")
@@ -274,7 +279,7 @@ def read_epoch_history(path: Path, family: str, total_epochs: int) -> list[Epoch
     tail = MetricsTail(Path(path))
     accumulator = EpochAccumulator(family, total_epochs)
     epochs: list[EpochMetrics] = []
-    for row in tail.read_new_rows():
+    for row in tail.read_new_rows(final=True):
         metrics = accumulator.feed(row)
         if metrics is not None:
             epochs.append(metrics)

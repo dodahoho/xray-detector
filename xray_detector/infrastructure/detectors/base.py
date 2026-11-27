@@ -4,7 +4,7 @@ from collections.abc import Iterable
 
 import numpy as np
 
-from xray_detector.domain.dataset import repair_mojibake
+from xray_detector.domain.dataset import names_from_dict, repair_mojibake
 from xray_detector.domain.detection import Detection
 
 
@@ -17,7 +17,7 @@ def class_names_from(names, source: str) -> list[str]:
     märket visar klassens riktiga namn (TASK-165).
     """
     if isinstance(names, dict):
-        names = [names[index] for index in sorted(names)]
+        names = names_from_dict(names)
     if not names:
         raise ValueError(f"Kunde inte läsa klassnamnen ur {source}")
     return [repair_mojibake(str(name)) for name in names]

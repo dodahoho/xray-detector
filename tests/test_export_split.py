@@ -61,9 +61,10 @@ def test_export_yolo_writes_a_complete_dataset(tmp_path):
     val_lines = (out / "val.txt").read_text(encoding="utf-8").splitlines()
     assert len(train_lines) == 10
     assert len(val_lines) == 2
-    # listan pekar på exportens egna kopior, så exporten är en egen samling
-    assert all(Path(line).is_file() for line in train_lines + val_lines)
-    assert all(Path(line).parent == (out / "images").resolve() for line in train_lines)
+    # listan pekar på exportens egna kopior med relativa sökvägar, så exporten
+    # är en egen samling som går att flytta (TASK-184)
+    assert all((out / line).is_file() for line in train_lines + val_lines)
+    assert all(Path(line).parent == Path("images") for line in train_lines)
     assert len(list((out / "images").glob("*.png"))) == 12
     assert len(list((out / "labels").glob("*.txt"))) == 12
 
@@ -128,7 +129,7 @@ def test_export_replaces_the_lists_from_an_earlier_export(tmp_path):
 
     lines = (out / "train.txt").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2
-    assert all(Path(line).is_file() for line in lines)
+    assert all((out / line).is_file() for line in lines)
 
 
 def test_split_ratio_controls_the_group_counts():

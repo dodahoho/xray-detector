@@ -12,8 +12,7 @@ fångstpar, och då finns det ingen vy att dela upp mAP på.
 
 from pathlib import Path
 
-import cv2
-
+from xray_detector.infrastructure.dataset_store.image_io import read_image
 from xray_detector.infrastructure.dataset_store.yolo import (
     DATA_YAML,
     label_name,
@@ -47,13 +46,15 @@ def read_dataset(root: Path) -> tuple[dict, Path]:
     for index, path in enumerate(sorted(images_dir.iterdir()), start=1):
         if not path.is_file() or path.suffix.lower() not in IMAGE_SUFFIXES:
             continue
-        frame = cv2.imread(str(path))
+        frame = read_image(path)
         if frame is None:
             continue
         height, width = frame.shape[:2]
         annotations = [
             {
-                "class_name": names[row[0]] if row[0] < len(names) else str(row[0]),
+                "class_name": (
+                    names[row[0]] if 0 <= row[0] < len(names) else str(row[0])
+                ),
                 "bbox": to_pixels(row, width, height),
             }
             for row in read_labels(labels_dir / label_name(path.name))

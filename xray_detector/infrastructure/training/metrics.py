@@ -71,20 +71,35 @@ def iou_matrix(first: np.ndarray, second: np.ndarray) -> np.ndarray:
     return np.where(union > 0, intersection / union, 0.0)
 
 
+def filtered(prediction: Prediction, threshold: float) -> Prediction:
+    """Förutsägelserna som klarar en konfidenströskel."""
+    keep = prediction.scores >= threshold
+    return Prediction(
+        boxes=prediction.boxes[keep],
+        scores=prediction.scores[keep],
+        labels=prediction.labels[keep],
+    )
+
+
 def match_counts(
     prediction: Prediction,
     target: Target,
     threshold: float,
     iou_threshold: float = MATCH_IOU,
 ) -> tuple[int, int, int]:
-    """Girig matchning per klass vid en konfidenströskel: (tp, fp, fn)."""
-    keep = prediction.scores >= threshold
-    boxes = prediction.boxes[keep]
-    labels = prediction.labels[keep]
+    """Girig matchning per klass vid en konfidenströskel: (tp, fp, fn).
+
+    Förutsägelserna matchas i fallande konfidensordning, så den säkraste rutan
+    får facit först och en svagare dubblett räknas som falsklarm.
+    """
+    kept = filtered(prediction, threshold)
+    boxes = kept.boxes
+    labels = kept.labels
     matched = np.zeros(len(target.boxes), dtype=bool)
     true_positives = 0
     for class_id in np.unique(labels):
         predicted = np.where(labels == class_id)[0]
+        predicted = predicted[np.argsort(-kept.scores[predicted], kind="stable")]
         truth = np.where(target.labels == class_id)[0]
         if len(truth) == 0:
             continue
@@ -101,7 +116,7 @@ def match_counts(
             if best_column >= 0:
                 matched[truth[best_column]] = True
                 true_positives += 1
-    false_positives = int(keep.sum()) - true_positives
+    false_positives = len(boxes) - true_positives
     false_negatives = len(target.labels) - true_positives
     return true_positives, false_positives, false_negatives
 
@@ -123,11 +138,17 @@ def threshold_for_recall(
     targets: list[Target],
     target_recall: float = TARGET_RECALL,
 ) -> float:
-    """Lägsta konfidenströskel som fortfarande når target_recall."""
+    """Högsta konfidenströskel som fortfarande når target_recall.
+
+    Driftläget vill behålla recallen med så få falsklarm som möjligt, så det är
+    den högsta tröskeln som klarar kravet — inte den lägsta. Utan en tröskel som
+    når målet faller valet tillbaka på den lägsta tröskeln.
+    """
+    best = CONFIDENCE_STEPS[0]
     for threshold in CONFIDENCE_STEPS:
         if recall_at(predictions, targets, threshold) >= target_recall:
-            return threshold
-    return CONFIDENCE_STEPS[0]
+            best = threshold
+    return best
 
 
 def false_alarms_per_image(predictions: list[Prediction], threshold: float) -> float:
@@ -212,8 +233,8 @@ def _class_ap(
     matched = [np.zeros(len(boxes), dtype=bool) for boxes in truth_by_image]
     true_positives = 0
     false_positives = 0
-    average_precision = 0.0
-    previous_recall = 0.0
+    precisions: list[float] = []
+    recalls: list[float] = []
     for _score, image_index, box in entries:
         truth = truth_by_image[image_index]
         if len(truth) == 0:
@@ -227,9 +248,17 @@ def _class_ap(
                 true_positives += 1
             else:
                 false_positives += 1
-        precision = true_positives / (true_positives + false_positives)
-        recall = true_positives / positives
-        average_precision += (recall - previous_recall) * precision
+        precisions.append(true_positives / (true_positives + false_positives))
+        recalls.append(true_positives / positives)
+    if not precisions:
+        return 0.0
+    # Monotont precisionshölje: varje punkt får den bästa precision som nås vid
+    # samma eller högre recall, så en svacka mitt i kurvan inte sänker AP.
+    envelope = np.maximum.accumulate(np.asarray(precisions)[::-1])[::-1]
+    average_precision = 0.0
+    previous_recall = 0.0
+    for recall, precision in zip(recalls, envelope, strict=True):
+        average_precision += (recall - previous_recall) * float(precision)
         previous_recall = recall
     return average_precision
 

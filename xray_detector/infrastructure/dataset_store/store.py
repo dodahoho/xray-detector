@@ -6,7 +6,6 @@ from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
-import cv2
 import numpy as np
 
 from xray_detector.domain.dataset import (
@@ -17,6 +16,10 @@ from xray_detector.domain.dataset import (
 from xray_detector.infrastructure.dataset_store.augment import (
     apply_variations,
     variation_plan,
+)
+from xray_detector.infrastructure.dataset_store.image_io import (
+    read_image,
+    write_image,
 )
 from xray_detector.infrastructure.dataset_store.json_io import atomic_write_json
 from xray_detector.infrastructure.dataset_store.yolo import (
@@ -136,7 +139,7 @@ class DatasetStore:
         Klassindexen slås upp mot names, så en ny klass hamnar sist i listan och
         label-filen får det index som hör till namnet.
         """
-        cv2.imwrite(str(self.images_dir / image_name), frame)
+        write_image(self.images_dir / image_name, frame)
         height, width = frame.shape[:2]
         rows = [
             from_pixels(
@@ -152,6 +155,18 @@ class DatasetStore:
 
     def _label_path(self, file_name: str) -> Path:
         return self.labels_dir / label_name(file_name)
+
+    def _free_image_name(self, image_id: int) -> tuple[int, str]:
+        """Ett ledigt (id, filnamn), så en importerad bild inte skrivs över (TASK-184).
+
+        En import kan ha lagt en fil som heter img_000042.png på ett annat id,
+        och då får nästa bild ett annat id i stället för att skriva över filen.
+        """
+        while True:
+            name = f"img_{image_id:06d}.png"
+            if not (self.images_dir / name).exists():
+                return image_id, name
+            image_id += 1
 
     @staticmethod
     def _class_index(names: list[str], class_name: str) -> int:
@@ -248,7 +263,7 @@ class DatasetStore:
         names = self.classes()
         known = list(names)
         for sample in samples:
-            image_name = f"img_{image_id:06d}.png"
+            image_id, image_name = self._free_image_name(image_id)
             width, height = self._write_sample(
                 image_name, sample.frame, sample.annotations, names
             )
@@ -342,7 +357,7 @@ class DatasetStore:
             members = sorted(groups[key], key=lambda img: img["id"])
             # originalet läses en gång och återanvänds för alla variationer
             frames = [
-                (image, cv2.imread(str(self.images_dir / image["file_name"])))
+                (image, read_image(self.images_dir / image["file_name"]))
                 for image in members
             ]
             frames = [(image, frame) for image, frame in frames if frame is not None]
@@ -353,7 +368,7 @@ class DatasetStore:
                     varied, annotations = apply_variations(
                         frame, image["annotations"], variations
                     )
-                    image_name = f"img_{image_id:06d}.png"
+                    image_id, image_name = self._free_image_name(image_id)
                     width, height = self._write_sample(
                         image_name, varied, annotations, names
                     )
@@ -483,7 +498,9 @@ class DatasetStore:
                     annotations.append(
                         {
                             "class_name": (
-                                names[index] if index < len(names) else str(index)
+                                names[index]
+                                if 0 <= index < len(names)
+                                else str(index)
                             ),
                             "bbox": to_pixels(row, width, height),
                         }

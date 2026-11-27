@@ -238,3 +238,84 @@ def test_import_rejects_an_unknown_mode(tmp_path):
 
     with pytest.raises(ValueError, match="okänt läge"):
         import_yolo(DatasetStore(tmp_path / "datasets"), data_yaml, "merge")
+
+
+# --- Dataintegritet vid import och export (TASK-184) ---
+
+
+def test_import_keeps_labels_when_two_images_share_a_stem(tmp_path):
+    """En negativ foo.png får inte tömma label-filen för foo.jpg (TASK-184)."""
+    root = tmp_path / "extern"
+    for split in ("train", "val"):
+        (root / split / "images").mkdir(parents=True)
+        (root / split / "labels").mkdir(parents=True)
+    cv2.imwrite(str(root / "train" / "images" / "foo.jpg"), np.full((40, 50, 3), 90, np.uint8))
+    cv2.imwrite(str(root / "val" / "images" / "foo.png"), np.full((40, 50, 3), 90, np.uint8))
+    write_labels(root / "train" / "labels" / "foo.txt", [(0, 0.5, 0.5, 0.2, 0.2)])
+    write_labels(root / "val" / "labels" / "foo.txt", [])
+    write_data_yaml(root / "data.yaml", ["kniv"], "train/images", "val/images")
+
+    store = DatasetStore(tmp_path / "app")
+    import_yolo(store, root / "data.yaml", MODE_REPLACE)
+
+    dataset = store.load_dataset()
+    assert len(dataset["images"]) == 2
+    assert len({image["file_name"] for image in dataset["images"]}) == 2
+    assert len([image for image in dataset["images"] if image["annotations"]]) == 1
+
+
+def test_the_yolo_export_lists_relative_image_paths(tmp_path):
+    """train.txt och val.txt ska vara flyttbara, alltså relativa (TASK-184)."""
+    store = DatasetStore(tmp_path / "app")
+    add_pairs(store, 3)
+
+    data_yaml = export_yolo(store, tmp_path / "export")
+
+    for name in ("train.txt", "val.txt"):
+        lines = (data_yaml.parent / name).read_text(encoding="utf-8").splitlines()
+        assert lines
+        assert all(not Path(line).is_absolute() for line in lines), name
+        assert all(line.startswith("images/") for line in lines), name
+
+
+def test_data_yaml_quotes_the_path_so_it_always_parses(tmp_path):
+    """path skrivs som en YAML-sträng, så kolon och backslash inte bryter filen (TASK-184)."""
+    from xray_detector.infrastructure.dataset_store.yolo import read_data
+
+    path = tmp_path / "data.yaml"
+    write_data_yaml(path, ["kniv"])
+
+    first = path.read_text(encoding="utf-8").splitlines()[0]
+    assert first.startswith('path: "')
+    assert read_data(path)["path"] == str(tmp_path)
+
+
+# --- Stratifiering per klass (TASK-187) ---
+
+
+def _classes(images: list[dict]) -> set[str]:
+    return {
+        annotation["class_name"]
+        for image in images
+        for annotation in image["annotations"]
+    }
+
+
+def test_each_rare_class_lands_in_both_train_and_val():
+    """Två sällsynta klasser ska båda finnas i train och val (TASK-187)."""
+    from xray_detector.infrastructure.dataset_store.export import train_val_split
+
+    images = []
+    for index in range(1, 11):
+        annotations = [{"class_name": "kniv", "bbox": [0, 0, 1, 1]}]
+        if index <= 2:
+            annotations.append({"class_name": "pistol", "bbox": [0, 0, 1, 1]})
+        if 3 <= index <= 4:
+            annotations.append({"class_name": "sabel", "bbox": [0, 0, 1, 1]})
+        images.append({"id": index, "group": index, "annotations": annotations})
+
+    train, val = train_val_split(images)
+
+    for name in ("pistol", "sabel"):
+        assert name in _classes(train), name
+        assert name in _classes(val), name

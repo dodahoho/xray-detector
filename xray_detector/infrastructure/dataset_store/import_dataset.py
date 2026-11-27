@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import cv2
-
+from xray_detector.infrastructure.dataset_store.image_io import read_image
 from xray_detector.infrastructure.dataset_store.store import METADATA_NAME, DatasetStore
 from xray_detector.infrastructure.dataset_store.yolo import (
     label_name,
@@ -180,19 +179,29 @@ def _synthetic(entry: dict, id_offset: int) -> dict:
     return fields
 
 
-def _file_name(source: Path, image_id: int, used: set[str], rename: bool) -> str:
+def _file_name(
+    source: Path,
+    image_id: int,
+    used: set[str],
+    used_stems: set[str],
+    rename: bool,
+) -> str:
     """Filnamnet i appens images/.
 
     Vid ersättning behåller bilden sitt namn, så en återställd export ser ut
     som datasetet gjorde före exporten. Vid utökning döps bilden om till
     appens eget mönster, så den aldrig skriver över en befintlig fil.
+
+    Namnet får inte heller krocka med en label-fil som redan används: foo.jpg
+    och foo.png delar annars foo.txt, och då skriver den ena över den andras
+    etiketter (TASK-184).
     """
-    if not rename and source.name not in used:
+    if not rename and source.name not in used and source.stem not in used_stems:
         return source.name
     suffix = source.suffix.lower() or ".png"
     name = f"img_{image_id:06d}{suffix}"
     counter = 2
-    while name in used:
+    while name in used or Path(name).stem in used_stems:
         name = f"img_{image_id:06d}_{counter}{suffix}"
         counter += 1
     return name
@@ -230,6 +239,7 @@ def import_yolo(
         id_offset = 0
         group_offset = 0
         used_names: set[str] = set()
+        used_stems: set[str] = set()
         rename = False
     else:
         classes = store.classes()
@@ -239,13 +249,14 @@ def import_yolo(
         id_offset = max((image["id"] for image in existing), default=0)
         group_offset = max((image.get("group") or 0 for image in existing), default=0)
         used_names = {image["file_name"] for image in existing}
+        used_stems = {Path(image["file_name"]).stem for image in existing}
         rename = True
     index_of = {name: index for index, name in enumerate(classes)}
 
     planned: list[dict] = []
     skipped = 0
     for source in sources:
-        frame = cv2.imread(str(source))
+        frame = read_image(source)
         if frame is None:
             skipped += 1
             continue
@@ -298,8 +309,11 @@ def import_yolo(
         else:
             group = next_group
             next_group += 1
-        file_name = _file_name(item["source"], image_id, used_names, rename)
+        file_name = _file_name(
+            item["source"], image_id, used_names, used_stems, rename
+        )
         used_names.add(file_name)
+        used_stems.add(Path(file_name).stem)
         write_labels(store.labels_dir / label_name(file_name), item["rows"])
         shutil.copy2(item["source"], store.images_dir / file_name)
         imported.append(

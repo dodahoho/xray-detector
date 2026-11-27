@@ -15,10 +15,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import cv2
-
 from xray_detector.domain.capture import StreamFrame
 from xray_detector.domain.detection import Detection
+from xray_detector.infrastructure.dataset_store.image_io import (
+    read_image,
+    write_image,
+)
 from xray_detector.infrastructure.dataset_store.json_io import atomic_write_json
 
 PENDING_INDEX = "pending.json"
@@ -36,17 +38,28 @@ def pending_root(data_dir: Path) -> Path:
     return Path(data_dir) / "pending"
 
 
+def _next_group_id(root: Path) -> str:
+    """Ett ledigt grupp-id, så två fångster i samma millisekund inte krockar (TASK-184)."""
+    stamp = int(time.time() * 1000)
+    while True:
+        group_id = f"{stamp:013d}"
+        if not (root / group_id).exists():
+            return group_id
+        stamp += 1
+
+
 def save_pending(data_dir: Path, frames: list[StreamFrame]) -> str:
     """Sparar fångstens ramar och detektioner atomärt; returnerar grupp-id."""
-    group_id = f"{int(time.time() * 1000):013d}"
-    group_dir = pending_root(data_dir) / group_id
+    root = pending_root(data_dir)
+    group_id = _next_group_id(root)
+    group_dir = root / group_id
     group_dir.mkdir(parents=True, exist_ok=True)
     payload = []
     for index, stream_frame in enumerate(frames, start=1):
         if stream_frame.frame is None:
             continue
         file_name = f"frame_{index:02d}.png"
-        cv2.imwrite(str(group_dir / file_name), stream_frame.frame)
+        write_image(group_dir / file_name, stream_frame.frame)
         payload.append(
             {
                 "file": file_name,
@@ -77,7 +90,7 @@ def _load_group(group_dir: Path) -> PendingCapture | None:
             index = json.load(file)
         frames = []
         for entry in index.get("frames", []):
-            frame = cv2.imread(str(group_dir / entry["file"]))
+            frame = read_image(group_dir / entry["file"])
             if frame is None:
                 continue
             detections = [

@@ -347,5 +347,64 @@ def test_capture_grouping_is_shared_by_every_reader(tmp_path):
     assert capture_group({"id": 5}) == 5
     assert group_count(images) == 2
     assert set(group_images(images)) == {7, 8}
-    # variationen blir tredje vyn i ursprungsgruppen, inte en egen grupp
-    assert view_labels(images)[4] == "vy 3"
+    # variationen hör till sin ursprungsbilds grupp och ärver dess vy (TASK-190)
+    assert view_labels(images)[4] == "vy 1"
+
+
+# --- Dataintegritet (TASK-184) ---
+
+
+def test_a_negative_class_index_is_not_wrapped(tmp_path):
+    """Ett negativt klassindex får inte bli sista klassen i listan (TASK-184)."""
+    svc = make_service(tmp_path)
+    svc.add_samples([sample()])
+    from xray_detector.infrastructure.dataset_store.yolo import write_labels
+
+    write_labels(svc.labels_dir / "img_000001.txt", [(-1, 0.5, 0.5, 0.2, 0.2)])
+
+    annotations = svc.load_dataset()["images"][0]["annotations"]
+
+    assert annotations[0]["class_name"] == "-1"
+
+
+def test_add_samples_does_not_overwrite_an_imported_file(tmp_path):
+    """En importerad img_NNNNNN.png får inte skrivas över av en ny bild (TASK-184)."""
+    svc = make_service(tmp_path)
+    svc.add_samples([sample()])
+    # en importerad bild kan heta img_000002.png utan att ha id 2
+    (svc.images_dir / "img_000002.png").write_bytes(b"importerad")
+
+    svc.add_samples([sample(200)])
+
+    assert (svc.images_dir / "img_000002.png").read_bytes() == b"importerad"
+    names = [image["file_name"] for image in svc.load_dataset()["images"]]
+    assert len(set(names)) == len(names)
+
+
+def test_two_captures_in_the_same_millisecond_get_different_ids(tmp_path, monkeypatch):
+    """Två fångster i samma millisekund får inte samma pending-katalog (TASK-184)."""
+    from xray_detector.domain.capture import StreamFrame
+    from xray_detector.infrastructure.dataset_store import pending
+
+    monkeypatch.setattr(pending.time, "time", lambda: 1_700_000_000.123)
+    frames = [StreamFrame("left", np.zeros((4, 4, 3), np.uint8), [], "kamera")]
+
+    first = pending.save_pending(tmp_path, frames)
+    second = pending.save_pending(tmp_path, frames)
+
+    assert first != second
+    assert len(pending.list_pending(tmp_path)) == 2
+
+
+def test_read_classes_keeps_sparse_indices(tmp_path):
+    """En gles names-dict behåller sina index, så label-index pekar rätt (TASK-187)."""
+    from xray_detector.infrastructure.dataset_store.yolo import read_classes
+
+    path = tmp_path / "data.yaml"
+    path.write_text("names: {0: kniv, 2: pistol}\n", encoding="utf-8")
+
+    names = read_classes(path)
+
+    assert names[0] == "kniv"
+    assert names[2] == "pistol"
+    assert len(names) == 3

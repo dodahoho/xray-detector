@@ -136,6 +136,27 @@ def test_color_variation_changes_the_pixels_but_not_the_annotations():
     assert adjusted[30, 40, 0] < _frame()[30, 40, 0]
 
 
+def test_negative_brightness_keeps_dark_pixels_dark():
+    """Mörka pixlar får inte speglas till ljusgrått av negativ ljusstyrka (TASK-178)."""
+    frame = np.full((HEIGHT, WIDTH, 3), 255, np.uint8)
+    frame[3:15, 2:12] = 0
+    frame[20:22, 20:22] = 30
+
+    adjusted, _moved = adjust_color(frame, _annotations(), 1.0, -40)
+
+    assert adjusted[3:15, 2:12].max() == 0
+    assert adjusted[20:22, 20:22].max() == 0
+
+
+def test_positive_brightness_and_contrast_are_clipped_to_uint8():
+    frame = np.full((HEIGHT, WIDTH, 3), 200, np.uint8)
+
+    adjusted, _moved = adjust_color(frame, _annotations(), 2.0, 100)
+
+    assert adjusted.dtype == np.uint8
+    assert adjusted.max() == 255
+
+
 def test_plan_gives_one_image_per_active_type_in_per_type_mode():
     """En bild per variationstyp: en bild per vald typ, oavsett antalet (TASK-117)."""
     settings = VariationSettings(

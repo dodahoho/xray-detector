@@ -153,3 +153,14 @@ def test_detection_view_does_not_pass_app_classes(qapp, tmp_path, monkeypatch):
     assert captured and captured[0][0] == view.model_combo.currentData()
     assert view.detector.class_names == ["kniv"], "klassnamnen kommer från modellen"
     assert view.config.classes == ["cigaretter"], "AppConfig.classes är datasetets etiketter"
+
+
+def test_class_names_from_keeps_the_numeric_index_order():
+    """Numeriska nycklar sorteras numeriskt, inte lexikografiskt (TASK-187)."""
+    from xray_detector.infrastructure.detectors.base import class_names_from
+
+    names = class_names_from({10: "tio", 2: "tva"}, "test")
+
+    assert names[2] == "tva"
+    assert names[10] == "tio"
+    assert len(names) == 11

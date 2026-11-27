@@ -70,6 +70,15 @@ class UvcSource(VideoSource):
         ]
         return params
 
+    def _apply_mode(self, capture: cv2.VideoCapture) -> None:
+        """Sätter vald upplösning och format på en redan öppnad källa (TASK-187)."""
+        if self.mode is None:
+            return
+        if len(self.mode.fourcc) == 4:
+            capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*self.mode.fourcc))
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.mode.width)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.mode.height)
+
     def _open(self) -> cv2.VideoCapture:
         params = self._open_params()
         capture = cv2.VideoCapture(self.device_index, cv2.CAP_DSHOW, params)
@@ -79,6 +88,9 @@ class UvcSource(VideoSource):
         if not capture.isOpened():
             capture.release()
             capture = cv2.VideoCapture(self.device_index, cv2.CAP_DSHOW)
+            # den sista fallbacken öppnar utan params, så vald upplösning och
+            # format sätts efter öppning i stället (TASK-187)
+            self._apply_mode(capture)
         if self.mode is None:
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, 1920)
             capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 1080)

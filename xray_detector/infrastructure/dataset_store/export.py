@@ -1,5 +1,7 @@
+import os
 import random
 import shutil
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -74,8 +76,13 @@ def _stratified_order(groups: dict[object, list[dict]], seed: int) -> list[objec
     return order
 
 
-def _next_split(assigned: dict[str, list[object]], targets: dict[str, int]) -> str:
-    """Delen som ligger längst efter sin andel och fortfarande har plats kvar."""
+def _next_split(
+    assigned: dict[str, list[object]],
+    targets: dict[str, int],
+    signature: frozenset[str],
+    class_counts: dict[str, Counter],
+) -> str:
+    """Delen som saknar flest av gruppens klasser och ligger längst efter sin andel."""
     open_splits = [
         name for name, target in targets.items() if len(assigned[name]) < target
     ]
@@ -83,22 +90,33 @@ def _next_split(assigned: dict[str, list[object]], targets: dict[str, int]) -> s
         return next(iter(targets))
     return min(
         open_splits,
-        key=lambda name: (len(assigned[name]) / targets[name], list(targets).index(name)),
+        key=lambda name: (
+            # flest saknade klasser först, alltså negativt antal
+            -sum(1 for class_name in signature if not class_counts[name][class_name]),
+            len(assigned[name]) / targets[name],
+            list(targets).index(name),
+        ),
     )
 
 
 def _assign(
-    order: list[object], targets: dict[str, int]
+    order: list[object],
+    targets: dict[str, int],
+    groups: dict[object, list[dict]],
 ) -> dict[str, list[object]]:
     """Fördelar grupperna så att varje del får sitt målantal.
 
-    Varje grupp går till den del som ligger längst efter sin andel. En klass
-    som bara finns i två grupper hamnar därför i både train och val i stället
-    för att hamna helt utanför val.
+    Varje grupp går till den del som saknar flest av gruppens klasser och
+    ligger längst efter sin andel. En sällsynt klass hamnar därför i både
+    train och val i stället för att hamna helt utanför val (TASK-94, TASK-187).
     """
     assigned: dict[str, list[object]] = {name: [] for name in targets}
+    class_counts: dict[str, Counter] = {name: Counter() for name in targets}
     for key in order:
-        assigned[_next_split(assigned, targets)].append(key)
+        signature = _signature(groups[key])
+        split = _next_split(assigned, targets, signature, class_counts)
+        assigned[split].append(key)
+        class_counts[split].update(signature)
     return assigned
 
 
@@ -136,7 +154,7 @@ def _split(
 ) -> dict[str, list[dict]]:
     groups = group_images(images)
     order = _stratified_order(groups, seed)
-    assigned = _assign(order, targets)
+    assigned = _assign(order, targets, groups)
     return {
         name: [image for key in keys for image in groups[key]]
         for name, keys in assigned.items()
@@ -211,8 +229,15 @@ def train_val_counts(
 
 
 def _write_image_list(path: Path, images_dir: Path, images: list[dict]) -> None:
-    """Skriver en bildlista som ultralytics läser: en absolut sökväg per rad."""
-    lines = [f"{(images_dir / image['file_name']).resolve()}\n" for image in images]
+    """Skriver en bildlista som ultralytics läser: en sökväg per rad.
+
+    Sökvägarna är relativa mot listfilens katalog, så exporten går att flytta
+    till en annan maskin utan att peka på den här datorns kataloger (TASK-184).
+    """
+    lines = [
+        f"{Path(os.path.relpath(images_dir / image['file_name'], path.parent)).as_posix()}\n"
+        for image in images
+    ]
     path.write_text("".join(lines), encoding="utf-8")
 
 

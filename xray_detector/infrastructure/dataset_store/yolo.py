@@ -14,7 +14,8 @@ from pathlib import Path
 
 import yaml
 
-from xray_detector.domain.dataset import repair_mojibake
+from xray_detector.domain.dataset import names_from_dict, repair_mojibake
+from xray_detector.infrastructure.dataset_store.json_io import atomic_write_text
 
 DATA_YAML = "data.yaml"
 
@@ -43,7 +44,7 @@ def read_classes(path: Path) -> list[str]:
     """
     names = read_data(path).get("names")
     if isinstance(names, dict):
-        return [repair_mojibake(str(names[key])) for key in sorted(names)]
+        return names_from_dict(names)
     if isinstance(names, (list, tuple)):
         return [repair_mojibake(str(name)) for name in names]
     return []
@@ -68,17 +69,19 @@ def write_data_yaml(
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     names = [repair_mojibake(str(name)) for name in names]
-    path.write_text(
+    # path skärmas som en JSON-sträng, som är giltig YAML: en Windows-sökväg
+    # med kolon och backslash bryter annars dokumentet (TASK-184)
+    atomic_write_text(
+        path,
         "\n".join(
             [
-                f"path: {path.parent}",
+                f"path: {json.dumps(str(path.parent), ensure_ascii=False)}",
                 f"train: {train}",
                 f"val: {val}",
                 f"nc: {len(names)}",
                 f"names: {json.dumps(names, ensure_ascii=False)}",
             ]
         ),
-        encoding="utf-8",
     )
 
 

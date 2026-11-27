@@ -49,3 +49,24 @@ def test_store_and_export_still_work(tmp_path):
     export_yolo(service, tmp_path / "exports")
     manifest = json.loads((tmp_path / "exports" / "yolo" / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["num_images"] == 1
+
+
+def test_atomic_write_text_keeps_the_old_file_on_crash(tmp_path, monkeypatch):
+    """Även textfiler skrivs atomiskt, så en krasch inte lämnar en halv fil (TASK-184)."""
+    from xray_detector.infrastructure.dataset_store.json_io import atomic_write_text
+
+    target = tmp_path / "data.yaml"
+    atomic_write_text(target, "gammalt")
+
+    def broken_replace(*_args):
+        raise OSError("kunde inte byta ut filen")
+
+    monkeypatch.setattr(
+        "xray_detector.infrastructure.dataset_store.json_io.os.replace",
+        broken_replace,
+    )
+    with pytest.raises(OSError):
+        atomic_write_text(target, "nytt")
+
+    assert target.read_text(encoding="utf-8") == "gammalt"
+    assert list(tmp_path.iterdir()) == [target]

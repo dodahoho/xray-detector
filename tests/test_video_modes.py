@@ -260,3 +260,37 @@ def test_detection_view_passes_panel_mode(qapp, tmp_path, settings, raw_formats,
     view.left.format_combo.setCurrentIndex(view.left.format_combo.findData("MJPG"))
 
     assert captured[-1].mode == VideoMode(1920, 1080, "MJPG")
+
+
+def test_the_last_fallback_applies_the_selected_mode(monkeypatch):
+    """Den rena CAP_DSHOW-fallbacken ska ändå sätta vald upplösning (TASK-187)."""
+    opened: list[tuple] = []
+    settings: list[tuple] = []
+
+    class _FakeCapture:
+        def __init__(self, opened_ok: bool) -> None:
+            self.opened_ok = opened_ok
+
+        def isOpened(self):
+            return self.opened_ok
+
+        def set(self, prop, value):
+            settings.append((prop, value))
+            return True
+
+        def release(self):
+            pass
+
+    def fake_capture(*args):
+        opened.append(args)
+        # bara den sista, params-lösa öppningen lyckas
+        return _FakeCapture(len(opened) >= 3)
+
+    monkeypatch.setattr(cv2, "VideoCapture", fake_capture)
+    source = UvcSource(0, VideoMode(1280, 720, "MJPG"))
+
+    source._open()
+
+    assert len(opened) == 3
+    assert (cv2.CAP_PROP_FRAME_WIDTH, 1280) in settings
+    assert (cv2.CAP_PROP_FRAME_HEIGHT, 720) in settings
