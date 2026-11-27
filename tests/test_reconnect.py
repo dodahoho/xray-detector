@@ -17,37 +17,55 @@ def set_active(panel, kind, value):
     panel._active = (kind, value)
 
 
-def test_first_loss_auto_retries_without_button(panel, monkeypatch):
+def test_first_loss_auto_retries_without_button(panel):
     emitted = []
     panel.source_requested.connect(lambda sid, kind, value, mode=None: emitted.append((kind, value)))
-    timers = []
-    monkeypatch.setattr("xray_detector.ui.detection_view.QTimer.singleShot",
-                        lambda ms, fn: timers.append((ms, fn)))
     set_active(panel, "uvc", 0)
     panel.show_source_lost()
     assert panel.lost_widget.isVisible()
     assert not panel.retry_button.isVisible()
     assert "f\u00f6rs\u00f6k 1/3" in panel.lost_label.text()
-    assert timers, "automatiskt aterforsok schemalades inte"
-    timers[0][1]()  # utlos timern
+    assert panel._retry_timer.isActive(), "automatiskt aterforsok schemalades inte"
+    panel._on_retry()  # utlos timern
     assert emitted == [("uvc", 0)], "aterforsoket emitterar senaste kallval"
 
 
-def test_after_max_retries_button_appears(panel, monkeypatch):
+def test_after_max_retries_button_appears(panel):
     emitted = []
     panel.source_requested.connect(lambda sid, kind, value, mode=None: emitted.append((kind, value)))
-    monkeypatch.setattr("xray_detector.ui.detection_view.QTimer.singleShot",
-                        lambda ms, fn: emitted.append(("timer", ms)))
     set_active(panel, "uvc", 1)
     panel.show_source_lost()  # forsok 1 (auto)
+    assert panel._retry_timer.isActive()
     panel.show_source_lost()  # forsok 2 (auto)
     panel.show_source_lost()  # forsok 3 -> knapp
     assert panel.retry_button.isVisible()
     assert "3" in panel.lost_label.text()
-    auto = [e for e in emitted if e[0] == "timer"]
-    assert len(auto) == 2
+    assert not panel._retry_timer.isActive(), "ingen ateranslutning schemalaggs efter sista forsoket"
     panel.retry_button.click()
     assert emitted[-1] == ("uvc", 1)
+
+
+def test_a_new_source_cancels_the_scheduled_retry(panel):
+    """Ett källbyte ska avbryta en schemalagd återanslutning (TASK-180)."""
+    set_active(panel, "uvc", 0)
+    panel.show_source_lost()
+    assert panel._retry_timer.isActive()
+
+    panel.source_combo.setCurrentIndex(0)  # "Ingen videokälla"
+    panel._on_source_changed()
+
+    assert not panel._retry_timer.isActive()
+
+
+def test_pause_cancels_the_scheduled_retry(panel):
+    """En träningspaus får inte tända kameran igen (TASK-180)."""
+    set_active(panel, "uvc", 0)
+    panel.show_source_lost()
+    assert panel._retry_timer.isActive()
+
+    panel.show_paused()
+
+    assert not panel._retry_timer.isActive()
 
 
 def test_incoming_frame_resets_connection_state(panel):

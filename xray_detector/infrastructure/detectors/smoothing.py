@@ -24,6 +24,9 @@ MIN_HITS = 2
 MAX_MISSED = 3
 # ett längre uppehåll ger ingen meningsfull hastighet, så rutan extrapoleras inte
 MAX_DT = 0.2
+# kortaste steg som hastigheten får räknas på: en skur av bildrutor direkt efter
+# ett uppehåll får inte ge en hastighetsspik (TASK-180)
+MIN_DT = 1 / 120
 
 
 @dataclass
@@ -92,7 +95,7 @@ class DetectionSmoother:
                 # börjar sitt liv med att släpa efter
                 gain = 1.0 if track.hits == 1 else self.beta
                 track.velocity = [
-                    velocity + gain / step * error
+                    velocity + gain / max(step, MIN_DT) * error
                     for velocity, error in zip(track.velocity, residual, strict=True)
                 ]
             track.confidence = detection.confidence
@@ -143,11 +146,16 @@ class DetectionSmoother:
 
 
 def _extrapolate(box: list[float], velocity: list[float], step: float) -> list[float]:
-    """Rutan step sekunder framåt, med en hastighet per kant."""
-    return [
-        position + speed * step
-        for position, speed in zip(box, velocity, strict=True)
-    ]
+    """Rutan step sekunder framåt, med en hastighet per kant.
+
+    Kanterna hålls i ordning, så en hastighet som pekar inåt ger en ruta med
+    positiv bredd och höjd i stället för en inverterad ruta (TASK-180).
+    """
+    left = box[0] + velocity[0] * step
+    top = box[1] + velocity[1] * step
+    right = box[2] + velocity[2] * step
+    bottom = box[3] + velocity[3] * step
+    return [min(left, right), min(top, bottom), max(left, right), max(top, bottom)]
 
 
 def _iou(box: list[float], detection: Detection) -> float:

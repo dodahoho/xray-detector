@@ -148,6 +148,11 @@ class StreamPanel(QFrame):
         self._lost_attempts = 0
         self._last_selected_index = 0
         self._modes: list[VideoMode] = []
+        # återanslutningen ligger i en egen timer så den går att avbryta vid
+        # källbyte och träningspaus (TASK-180)
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._on_retry)
         self.setMinimumSize(2, 2)
         self.setFrameShape(QFrame.Shape.Box)
         layout = QVBoxLayout(self)
@@ -203,6 +208,7 @@ class StreamPanel(QFrame):
         self._show_no_source()
 
     def _on_source_changed(self, *_args) -> None:
+        self._retry_timer.stop()
         data = self.source_combo.currentData() or "none"
         kind, _, value = data.partition(":")
         if not value:
@@ -230,9 +236,12 @@ class StreamPanel(QFrame):
                 self._activate_file(path)
             else:
                 # avbruten dialog: aterhall det tidigare valet utan att emitetra
+                # och behåll den senaste ramen, inget källbyte har skett (TASK-180)
                 self.source_combo.blockSignals(True)
                 self.source_combo.setCurrentIndex(pressed_index)
                 self.source_combo.blockSignals(False)
+                self._last_selected_index = self.source_combo.currentIndex()
+                return
             self._last_selected_index = self.source_combo.currentIndex()
             self.latest = None
             return
@@ -248,16 +257,19 @@ class StreamPanel(QFrame):
         """Fyller upplösnings- och formatlistorna från enhetens kapabiliteter (TASK-39)."""
         self._modes = list_device_modes(device_index)
         saved = self._saved_mode()
+        # positionen sätts medan signalerna är blockerade: annars startar
+        # varje setCurrentIndex en ny ström och UVC-kameran öppnas flera
+        # gånger i rad vid ett enda källval (TASK-180)
         self.resolution_combo.blockSignals(True)
         self.resolution_combo.clear()
         self.resolution_combo.addItem(AUTO_MODE, "")
         for width, height in dict.fromkeys((m.width, m.height) for m in self._modes):
             self.resolution_combo.addItem(f"{width}x{height}", f"{width}x{height}")
-        self.resolution_combo.blockSignals(False)
         if saved is not None:
             position = self.resolution_combo.findData(f"{saved.width}x{saved.height}")
             if position >= 0:
                 self.resolution_combo.setCurrentIndex(position)
+        self.resolution_combo.blockSignals(False)
         self._populate_formats(saved.fourcc if saved else "")
         self._set_mode_controls_visible(True)
 
@@ -273,10 +285,10 @@ class StreamPanel(QFrame):
         self.format_combo.clear()
         for fourcc in dict.fromkeys(formats):
             self.format_combo.addItem(fourcc or "Auto", fourcc)
-        self.format_combo.blockSignals(False)
         position = self.format_combo.findData(preferred)
         if position >= 0:
             self.format_combo.setCurrentIndex(position)
+        self.format_combo.blockSignals(False)
         self.format_combo.setEnabled(bool(resolution))
 
     def _set_mode_controls_visible(self, visible: bool) -> None:
@@ -365,6 +377,8 @@ class StreamPanel(QFrame):
 
     def show_paused(self) -> None:
         """Visar att strömmen är avstängd medan träningen körs (TASK-74)."""
+        # en schemalagd återanslutning får inte tända kameran under träningen
+        self._retry_timer.stop()
         self._show_message(S_PAUSED)
 
     def restart_source(self) -> None:
@@ -372,6 +386,7 @@ class StreamPanel(QFrame):
         kind, value = self._active
         if kind == "none":
             return
+        self._retry_timer.stop()
         self.reset_connection_state()
         self.source_requested.emit(self.source_id, kind, value, self.current_mode())
 
@@ -383,13 +398,16 @@ class StreamPanel(QFrame):
         if self._lost_attempts <= MAX_AUTO_RETRIES:
             self.lost_label.setText(S_CONNECTING.format(self._lost_attempts, MAX_AUTO_RETRIES + 1))
             self.retry_button.hide()
-            QTimer.singleShot(RETRY_TIMEOUT_MS, self._on_retry)
+            self._retry_timer.start(RETRY_TIMEOUT_MS)
         else:
+            # inga fler automatiska försök: knappen tar över
+            self._retry_timer.stop()
             self.lost_label.setText(S_LOST_AFTER.format(self._lost_attempts))
             self.retry_button.show()
 
     def _on_retry(self) -> None:
         """Aterstartar senaste kallval utan att oppna menyn."""
+        self._retry_timer.stop()
         kind, value = self._active
         if kind == "none":
             self.display.hide()
@@ -401,6 +419,7 @@ class StreamPanel(QFrame):
         self.source_requested.emit(self.source_id, kind, value, self.current_mode())
 
     def reset_connection_state(self) -> None:
+        self._retry_timer.stop()
         self._lost_attempts = 0
         self.lost_widget.hide()
         self.display.show()

@@ -74,6 +74,8 @@ def load_config_with_yaml(config_dir: Path | None = None, workdir: Path | None =
         candidates.append(Path(workdir) / "config.yaml")
     for candidate in candidates:
         if apply_yaml_overrides(config, candidate):
+            # katalogerna säkerställs även när config.yaml styr dem (TASK-185)
+            config.ensure_dirs()
             return config, candidate
     config.ensure_dirs()
     return config, None
@@ -130,17 +132,21 @@ def file_logger(name: str, path: Path, level: int = logging.INFO) -> logging.Log
 
 
 def setup_logging(logs_dir: Path, level: int = logging.INFO) -> logging.Logger:
-    """Rotationsloggning till <logs_dir>/app.log; returnerar xray-loggern."""
-    handler = rotating_handler(log_path(logs_dir, "app"))
+    """Rotationsloggning till <logs_dir>/app.log; returnerar xray-loggern.
+
+    En gammal app.log-handler tas bort innan den nya läggs till, så en ny
+    loggkatalog inte skriver till båda filerna och inget filhandtag läcker
+    (TASK-185).
+    """
     root = logging.getLogger()
-    if any(
-        isinstance(existing, RotatingFileHandler)
-        and existing.baseFilename == handler.baseFilename
-        for existing in root.handlers
-    ):
-        handler.close()
-    else:
-        root.addHandler(handler)
+    for existing in list(root.handlers):
+        if (
+            isinstance(existing, RotatingFileHandler)
+            and Path(existing.baseFilename).name == "app.log"
+        ):
+            root.removeHandler(existing)
+            existing.close()
+    root.addHandler(rotating_handler(log_path(logs_dir, "app")))
     root.setLevel(level)
     capture_third_party_logs()
     return logging.getLogger("xray")

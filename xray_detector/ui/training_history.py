@@ -373,8 +373,10 @@ class TrainingHistoryView(QWidget):
     def _on_selection_changed(self) -> None:
         run = self.selected_run()
         self.export_button.setEnabled(run is not None)
-        self.evaluate_button.setEnabled(run is not None and self.dataset is not None)
         self.delete_button.setEnabled(self._delete_enabled(run))
+        # knappens läge styrs av kryssrutorna och träningsspärren, aldrig av
+        # radvalet: annars kringgås GPU-spärren av ett klick i tabellen (TASK-181)
+        self._update_check_state()
         self.details.setText(run.details if run is not None else NO_SELECTION)
         self._show_evaluation(run)
         # Bara ett nytt val sänds vidare; en refresh som behåller valet ska inte

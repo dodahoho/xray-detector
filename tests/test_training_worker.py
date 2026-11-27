@@ -97,6 +97,7 @@ def test_close_with_running_training_asks_and_cancels(qapp, tmp_path, monkeypatc
     fake_worker = SimpleNamespace(
         is_running=lambda: True,
         cancel=lambda: cancelled.append(True),
+        wait_for_finish=lambda: None,
     )
     monkeypatch.setattr(QMessageBox, "question",
                         staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
@@ -117,3 +118,55 @@ def test_close_with_running_training_asks_and_cancels(qapp, tmp_path, monkeypatc
     window.closeEvent(event)
     assert not event.isAccepted(), "stängning skulle ha stoppats vid svar nej"
     assert len(cancelled) == 1
+
+
+def test_a_swedish_letter_split_across_chunks_is_decoded(qapp, tmp_path):
+    """En bokstav som delas mitt i en chunk får inte bli mojibake (TASK-182)."""
+    script = (
+        "import sys, time\n"
+        "data = 'å'.encode('utf-8')\n"
+        "sys.stdout.buffer.write(data[:1]); sys.stdout.buffer.flush(); time.sleep(0.3)\n"
+        "sys.stdout.buffer.write(data[1:] + b'\\n'); sys.stdout.buffer.flush()\n"
+    )
+    worker = make_worker(qapp, tmp_path, script)
+    lines = []
+    results = []
+    worker.progress.connect(lines.append)
+    worker.finished_training.connect(lambda ok, msg: results.append((ok, msg)))
+    worker.start()
+
+    assert wait_for(qapp, lambda: bool(results)), "finished_training kom aldrig"
+
+    assert "å" in lines
+
+
+def test_output_written_right_before_exit_is_delivered(qapp, tmp_path):
+    """Det som ligger kvar i röret läses innan processen räknas som klar (TASK-182)."""
+    script = (
+        "import sys\n"
+        "sys.stdout.write('x' * 5000 + ' sista raden')\n"
+        "sys.stdout.flush()\n"
+    )
+    worker = make_worker(qapp, tmp_path, script)
+    lines = []
+    results = []
+    worker.progress.connect(lines.append)
+    worker.finished_training.connect(lambda ok, msg: results.append((ok, msg)))
+    worker.start()
+
+    assert wait_for(qapp, lambda: bool(results)), "finished_training kom aldrig"
+
+    assert any("sista raden" in line for line in lines)
+
+
+def test_a_crashed_process_counts_as_a_failed_training(qapp, tmp_path):
+    """CrashExit är ett misslyckande även när processen inte hann ge en felkod (TASK-182)."""
+    worker = make_worker(qapp, tmp_path, "import os; os.abort()")
+    results = []
+    worker.finished_training.connect(lambda ok, msg: results.append((ok, msg)))
+    worker.start()
+
+    assert wait_for(qapp, lambda: bool(results)), "finished_training kom aldrig"
+
+    assert results[0][0] is False
+    assert "kraschade" in results[0][1]

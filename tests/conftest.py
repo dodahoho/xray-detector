@@ -8,6 +8,7 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
+from xray_detector.application.background_task import wait_for_pending
 from xray_detector.domain.config import LOGS_DIR_ENV, AppConfig
 from xray_detector.domain.detection import Detection
 from xray_detector.infrastructure.detectors.base import BaseDetector
@@ -43,6 +44,8 @@ def _collect_qt_objects():
     skräpet efter varje test rivs de på en säker punkt i stället.
     """
     yield
+    # bakgrundsarbetet ska vara klart innan Qt-objekten rivs (TASK-182)
+    wait_for_pending()
     gc.collect()
 
 

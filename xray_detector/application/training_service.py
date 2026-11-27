@@ -34,7 +34,6 @@ class TrainingScheduler(QObject):
         self.config: TrainConfig | None = None
         #: datasetexporten som körs när jobbet faktiskt startar (TASK-151)
         self.export: Callable[[], Path] | None = None
-        self._export_task: BackgroundTask | None = None
         self.inactivity_minutes = 30
         self.night_start = NIGHT_START_DEFAULT
         self.night_end = NIGHT_END_DEFAULT
@@ -81,6 +80,12 @@ class TrainingScheduler(QObject):
             self.config = None
             self.export = None
             self.status_changed.emit("Köat träningsjobb avbokat")
+        # en export som redan startat ska inte lämna efter sig en träning
+        self.service.cancel()
+
+    def stop(self) -> None:
+        """Stoppar pollningstimern, så inget jobb startar efter avslut (TASK-186)."""
+        self._timer.stop()
 
     def record_activity(self) -> None:
         self._last_activity = time.monotonic()
@@ -105,10 +110,7 @@ class TrainingScheduler(QObject):
         return False
 
     def _check(self) -> None:
-        if self.mode is None or self._export_task is not None:
-            return
-        active = self.service.active_worker
-        if active is not None and active.is_running():
+        if self.mode is None or self.service.is_busy():
             return
         if not self.condition_met():
             return
@@ -121,14 +123,55 @@ class TrainingScheduler(QObject):
         self._start(config, export)
 
     def _start(self, config: TrainConfig, export: Callable[[], Path] | None) -> None:
-        """Exporterar datasetet i bakgrunden och startar sedan träningen (TASK-151).
+        """Startar jobbet via tjänsten, som äger export-sen-träna-flödet (TASK-182).
 
         Exporten låg tidigare i klickögonblicket, så ett schemalagt jobb tränade
         på de annoteringar som fanns när det köades.
         """
+        self.service.start(config, export)
+
+
+class TrainingService(QObject):
+    """Skapar och bevakar träningsjobb; äger schemaläggaren och exporten."""
+
+    worker_created = Signal(object)
+    status_changed = Signal(str)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.active_worker: TrainingWorker | None = None
+        self._scheduler: TrainingScheduler | None = None
+        self._export_task: BackgroundTask | None = None
+        self._export_cancelled = False
+
+    def scheduler(self) -> TrainingScheduler:
+        if self._scheduler is None:
+            self._scheduler = TrainingScheduler(self)
+        return self._scheduler
+
+    def is_busy(self) -> bool:
+        """Sant när en export pågår eller en worker kör (TASK-182)."""
+        worker = self.active_worker
+        return self._export_task is not None or (
+            worker is not None and worker.is_running()
+        )
+
+    def start(
+        self, config: TrainConfig, export: Callable[[], Path] | None = None
+    ) -> bool:
+        """Exporterar datasetet och startar sedan träningen (TASK-151, TASK-182).
+
+        Flödet låg tidigare i träningsvyn och duplicerades i schemaläggaren.
+        Returnerar False när ett jobb redan pågår, så en ny worker aldrig
+        startas ovanpå en som kör.
+        """
+        if self.is_busy():
+            self.status_changed.emit("Ett träningsjobb kör redan")
+            return False
         if export is None:
-            self.service.create_worker(config)
-            return
+            return self.create_worker(config) is not None
+        self.status_changed.emit("Exporterar datasetet...")
+        self._export_cancelled = False
         task = BackgroundTask(export)
         task.succeeded.connect(lambda path: self._on_exported(config, path))
         task.failed.connect(
@@ -139,35 +182,35 @@ class TrainingScheduler(QObject):
         task.finished.connect(self._on_export_finished)
         self._export_task = task
         task.start()
+        return True
 
     def _on_exported(self, config: TrainConfig, path) -> None:
+        if self._export_cancelled:
+            return
         config.dataset_yaml = Path(path)
-        self.service.create_worker(config)
+        self.create_worker(config)
 
     def _on_export_finished(self) -> None:
         self._export_task = None
+        self._export_cancelled = False
 
-
-class TrainingService(QObject):
-    """Skapar och bevakar träningsjobb; äger schemaläggaren."""
-
-    worker_created = Signal(object)
-
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.active_worker: TrainingWorker | None = None
-        self._scheduler: TrainingScheduler | None = None
-
-    def scheduler(self) -> TrainingScheduler:
-        if self._scheduler is None:
-            self._scheduler = TrainingScheduler(self)
-        return self._scheduler
-
-    def create_worker(self, config: TrainConfig) -> TrainingWorker:
+    def create_worker(self, config: TrainConfig) -> TrainingWorker | None:
+        """Skapar en worker; None när en annan redan kör (TASK-182)."""
+        worker = self.active_worker
+        if worker is not None and worker.is_running():
+            self.status_changed.emit("Ett träningsjobb kör redan")
+            return None
         self.active_worker = TrainingWorker(config)
         self.worker_created.emit(self.active_worker)
         return self.active_worker
 
     def cancel(self) -> None:
+        """Avbryter en pågående export eller träning (TASK-182)."""
+        self._export_cancelled = True
         if self.active_worker is not None:
             self.active_worker.cancel()
+
+    def wait_for_export(self, timeout_ms: int = 10000) -> None:
+        """Väntar in en pågående datasetexport (tester och stängning)."""
+        if self._export_task is not None:
+            self._export_task.wait(timeout_ms)

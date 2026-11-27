@@ -65,3 +65,30 @@ def test_finished_is_emitted_after_the_result(qapp):
 
     assert task.wait(5000)
     assert order == ["succeeded", "finished"]
+
+
+def test_wait_returns_only_after_finished_has_been_delivered(qapp):
+    """Den som väntar in uppgiften ska alltid ha fått finished (TASK-182)."""
+    seen = []
+
+    task = BackgroundTask(lambda: 1)
+    task.finished.connect(lambda: seen.append("finished"))
+    task.start()
+
+    assert task.wait(5000)
+    assert seen == ["finished"]
+
+
+def test_the_task_stays_alive_until_the_gui_thread_has_released_it(qapp):
+    """Instansen får inte destrueras från en tråd i trådpoolen (TASK-182)."""
+    from xray_detector.application import background_task as module
+
+    task = BackgroundTask(lambda: 1)
+    task.start()
+
+    assert task.wait(5000)
+    assert task in module._pending, "uppgiften släpptes innan GUI-tråden kvitterat"
+
+    qapp.processEvents()
+
+    assert task not in module._pending

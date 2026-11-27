@@ -131,3 +131,27 @@ def test_confidence_follows_latest_detection():
     result = smoother.update([_detection(confidence=0.6)], DT)
 
     assert result[0].confidence == 0.6
+
+
+def test_a_burst_of_frames_does_not_spike_the_velocity():
+    """En skur av bildrutor efter ett uppehåll får inte ge en hastighetsspik (TASK-180)."""
+    smoother = DetectionSmoother(alpha=0.5, min_hits=1)
+    for _ in range(3):
+        smoother.update([_detection(0, 0, 100, 100)], DT)
+
+    # två rutor kommer tätt inpå varandra: 1 ms mellan dem
+    smoother.update([_detection(10, 0, 110, 100)], 0.001)
+    result = smoother.update([_detection(10, 0, 110, 100)], DT)
+
+    assert abs(result[0].x1 - 10) < 20
+
+
+def test_extrapolation_never_inverts_the_box():
+    """En ruta som krymper snabbt får inte vändas av extrapoleringen (TASK-180)."""
+    smoother = DetectionSmoother(alpha=1.0, min_hits=1)
+    smoother.update([_detection(0, 0, 100, 100)], DT)
+
+    result = smoother.update([_detection(40, 0, 60, 20)], DT)
+
+    assert result[0].x1 <= result[0].x2
+    assert result[0].y1 <= result[0].y2

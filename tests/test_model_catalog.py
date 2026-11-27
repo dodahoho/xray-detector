@@ -32,8 +32,10 @@ class _FakeResponse:
     def __init__(self, payload: bytes) -> None:
         self.payload = payload
 
-    def read(self) -> bytes:
-        return self.payload
+    def read(self, _size: int = -1) -> bytes:
+        # som en riktig ström: tomt när allt är läst, annars loopar kopieringen
+        payload, self.payload = self.payload, b""
+        return payload
 
     def __enter__(self):
         return self
@@ -242,3 +244,49 @@ def test_base_models_keep_rfdetr_size_names(tmp_path):
 
 def test_catalog_name_is_models_json(tmp_path):
     assert _catalog(tmp_path).path.name == CATALOG_NAME == "models.json"
+
+
+# --- Robusthet (TASK-185) ---
+
+
+def test_a_local_model_named_trained_does_not_look_like_a_run(tmp_path):
+    """En egen modell får aldrig en nyckel med trained--prefixet (TASK-185)."""
+    catalog = _catalog(tmp_path)
+
+    spec = catalog.add_local(_weights(tmp_path), label="trained model")
+
+    assert not spec.key.startswith("trained-")
+    assert spec.key == "model-trained-model"
+
+
+def test_a_blank_label_falls_back_to_the_file_stem(tmp_path):
+    """En tom etikett ska bli filstammen, inte en tom rad i listan (TASK-185)."""
+    catalog = _catalog(tmp_path)
+
+    spec = catalog.add_local(_weights(tmp_path, "min_modell.pt"), label="   ")
+
+    assert spec.label == "min_modell"
+
+
+def test_add_from_url_rejects_a_non_http_scheme(tmp_path):
+    """Bara http och https får laddas ner (TASK-185)."""
+    catalog = _catalog(tmp_path)
+
+    with pytest.raises(ValueError, match="http"):
+        catalog.add_from_url("file:///C:/vikter/egen.pt")
+
+
+def test_a_failed_download_leaves_no_file(tmp_path, monkeypatch):
+    """En avbruten nedladdning ska inte lämna en halv viktfil (TASK-185)."""
+    catalog = _catalog(tmp_path)
+
+    def broken(url, timeout):
+        raise OSError("nätverket försvann")
+
+    monkeypatch.setattr(urllib.request, "urlopen", broken)
+
+    with pytest.raises(OSError):
+        catalog.add_from_url("https://example.com/vikter/egen.pt")
+
+    assert not list(catalog.models_dir.glob("*.pt"))
+    assert not list(catalog.models_dir.glob("*.part"))

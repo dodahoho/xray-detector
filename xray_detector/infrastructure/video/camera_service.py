@@ -1,3 +1,4 @@
+import threading
 import time
 
 from PySide6.QtCore import QThread, Signal
@@ -23,6 +24,10 @@ class StreamWorker(QThread):
         self._detector: BaseDetector | None = None
         self._detections: list[Detection] = []
         self._smoother = DetectionSmoother()
+        # GUI-tråden byter detektor medan run() läser den, så tillståndet som
+        # delas mellan trådarna skyddas av ett lås (TASK-180).
+        self._lock = threading.Lock()
+        self._generation = 0
         self._sequence = 0
         self._last_frame_time: float | None = None
         self._fps_window_start = time.perf_counter()
@@ -30,13 +35,18 @@ class StreamWorker(QThread):
         self._fps: float | None = None
 
     def set_detector(self, detector: BaseDetector | None) -> None:
-        self._detector = detector
-        # Overlayn visar föregående frames detektioner: utan detektor finns
-        # ingen föregående detektion att visa (TASK-38).
-        self._detections = []
-        self._smoother.reset()
-        # första ramen efter ett byte saknar tidsintervall att extrapolera med
-        self._last_frame_time = None
+        """Byter detektor; anropas från GUI-tråden medan run() kör (TASK-180)."""
+        with self._lock:
+            self._detector = detector
+            # en detektion som räknats fram med föregående detektor får inte
+            # hamna i den nya detektorns spår
+            self._generation += 1
+            # Overlayn visar föregående frames detektioner: utan detektor finns
+            # ingen föregående detektion att visa (TASK-38).
+            self._detections = []
+            self._smoother.reset()
+            # första ramen efter ett byte saknar tidsintervall att extrapolera med
+            self._last_frame_time = None
 
     def _next_sequence(self) -> int:
         self._sequence += 1
@@ -64,7 +74,6 @@ class StreamWorker(QThread):
                 )
                 self.source_lost.emit(self.source_id)
                 return
-            detections: list[Detection]
             while not self.isInterruptionRequested():
                 frame = self.source.read()
                 if frame is None:
@@ -80,29 +89,40 @@ class StreamWorker(QThread):
                 # ramens detektioner, alltså en ram efter bilden.
                 # Tiden mellan två ramar är den tid rutan ska extrapoleras:
                 # detektionen på den här ramen ritas på nästa (TASK-174).
-                now = time.perf_counter()
-                dt = 0.0 if self._last_frame_time is None else now - self._last_frame_time
-                self._last_frame_time = now
+                with self._lock:
+                    now = time.perf_counter()
+                    dt = (
+                        0.0
+                        if self._last_frame_time is None
+                        else now - self._last_frame_time
+                    )
+                    self._last_frame_time = now
+                    detector = self._detector
+                    generation = self._generation
+                    previous = list(self._detections)
                 self.frame_ready.emit(
                     StreamFrame(
                         self.source_id,
                         frame,
-                        self._detections,
+                        previous,
                         self.source.info.label,
                         sequence=self._next_sequence(),
                         fps=self._measure_fps(),
                     )
                 )
-                detector = self._detector
                 if detector is not None:
                     try:
-                        detections = self._smoother.update(detector.detect(frame), dt)
+                        found = detector.detect(frame)
                     except Exception as exc:
                         self.error_occurred.emit(self.source_id, str(exc))
                         self.msleep(500)
-                        detections = []
-                    # detektorn kan ha kopplats bort under körningen (TASK-38)
-                    self._detections = detections if self._detector is detector else []
+                        found = []
+                    with self._lock:
+                        # detektorn kan ha bytts ut under körningen (TASK-38,
+                        # TASK-180): då kastas resultatet i stället för att
+                        # hamna i den nya detektorns spår
+                        if self._generation == generation:
+                            self._detections = self._smoother.update(found, dt)
         finally:
             # Källan stängs i den tråd som öppnade den: DSHOW-fönstret ägs av
             # tråden, och release() från en annan tråd får drivrutinen att
@@ -121,17 +141,22 @@ class StreamWorker(QThread):
 class CameraService:
     def __init__(self) -> None:
         self._workers: dict[str, StreamWorker] = {}
+        self._detector: BaseDetector | None = None
 
     def set_source(self, source_id: str, source: VideoSource | None) -> StreamWorker | None:
         self.stop_source(source_id)
         if source is None:
             return None
         worker = StreamWorker(source_id, source)
+        # en ny worker ärver den detektor som är vald just nu, annars tappar
+        # strömmen detektionen när källan byts (TASK-180)
+        worker.set_detector(self._detector)
         self._workers[source_id] = worker
         worker.start()
         return worker
 
     def set_detector(self, detector: BaseDetector | None) -> None:
+        self._detector = detector
         for worker in self._workers.values():
             worker.set_detector(detector)
 

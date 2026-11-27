@@ -294,3 +294,50 @@ def test_detached_detector_leaves_no_stale_detections(qapp, video_file, fake_det
         worker.stop()
 
     assert all(frame.detections == [] for frame in received), "överlayn ligger kvar efter bortkoppling"
+
+
+def test_a_new_worker_inherits_the_active_detector(qapp, video_file, fake_detector):
+    """En ny ström ska ärva den detektor som är vald just nu (TASK-180)."""
+    from xray_detector.infrastructure.video.camera_service import CameraService
+
+    service = CameraService()
+    service.set_detector(fake_detector)
+    received = []
+    worker = service.set_source("left", FileSource(video_file))
+    worker.frame_ready.connect(lambda frame: received.append(frame))
+    try:
+        assert wait_for(qapp, lambda: any(f.detections for f in received)), (
+            "den nya workern fick ingen detektor"
+        )
+    finally:
+        service.stop_all()
+
+
+def test_set_detector_clears_the_previous_detections(qapp, video_file, fake_detector):
+    from xray_detector.domain.detection import Detection
+
+    worker = StreamWorker("left", FileSource(video_file))
+    worker._detections = [Detection(0, 0, 1, 1, "kniv", 0.9)]
+
+    worker.set_detector(fake_detector)
+
+    assert worker._detections == []
+
+
+def test_switching_detector_while_running_keeps_the_stream_alive(
+    qapp, video_file, fake_detector
+):
+    """Detektorbytet sker från GUI-tråden medan run() kör (TASK-180)."""
+    worker = StreamWorker("left", FileSource(video_file))
+    received = []
+    worker.frame_ready.connect(lambda frame: received.append(frame))
+    worker.set_detector(fake_detector)
+    worker.start()
+    try:
+        assert wait_for(qapp, lambda: len(received) >= 2), "inga ramer togs emot"
+        for _ in range(20):
+            worker.set_detector(fake_detector)
+            qapp.processEvents()
+        assert wait_for(qapp, lambda: len(received) >= 4), "strömmen stannade vid bytet"
+    finally:
+        worker.stop()

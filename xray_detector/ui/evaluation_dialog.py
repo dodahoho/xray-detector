@@ -12,7 +12,7 @@ inte hör till någon delmängd av datasetet.
 
 from pathlib import Path
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -130,6 +130,11 @@ class EvaluationDialog(QDialog):
         self.detector_factory = detector_factory
         self.reports: list[dict] = []
         self._task: BackgroundTask | None = None
+        # källan som rapporterna hör till, så sena resultat inte visas mot en
+        # annan källa än den som kördes (TASK-181)
+        self._evaluated_source: EvaluationSource | None = None
+        # dialogen frigörs när den stängs i stället för att ligga kvar i minnet
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._runs_by_id = {run.run_id: run for run in self.runs}
         self.setWindowTitle("Utvärdera modeller")
         self.resize(DIALOG_WIDTH, DIALOG_HEIGHT)
@@ -246,7 +251,8 @@ class EvaluationDialog(QDialog):
             self.split_combo.addItem(SPLIT_LABELS[split], split)
         index = self.split_combo.findData(current)
         if index < 0:
-            index = self.split_combo.findData(default_split(self.runs[0].family))
+            family = self.runs[0].family if self.runs else "yolo"
+            index = self.split_combo.findData(default_split(family))
         self.split_combo.setCurrentIndex(max(0, index))
         self.split_combo.blockSignals(False)
 
@@ -311,7 +317,11 @@ class EvaluationDialog(QDialog):
         if self._task is not None or not self._source_ready():
             return
         source = self.current_source()
+        self._evaluated_source = source
         self.run_button.setEnabled(False)
+        # källan låses under körningen, så resultatet alltid hör till det som
+        # faktiskt utvärderades (TASK-181)
+        self._set_source_controls_enabled(False)
         self.status.setText(RUNNING)
         self.busy.start(RUNNING)
         task = BackgroundTask(lambda: self._evaluate(source))
@@ -322,6 +332,20 @@ class EvaluationDialog(QDialog):
         task.start()
         # detektionen släpper GPU:n medan modellerna går igenom källan
         self.evaluation_started.emit()
+
+    def _set_source_controls_enabled(self, enabled: bool) -> None:
+        """Låser källväljarna medan en utvärdering kör."""
+        for widget in (
+            self.source_combo,
+            self.split_combo,
+            self.path_edit,
+            self.browse_button,
+        ):
+            widget.setEnabled(enabled)
+
+    def _report_source(self) -> EvaluationSource:
+        """Källan rapporterna hör till: den som kördes, inte vad fälten visar nu."""
+        return self._evaluated_source or self.current_source()
 
     def _evaluate(self, source: EvaluationSource) -> list[dict]:
         """Kör jämförelsen och sparar datasetrapporterna i körningarnas kataloger.
@@ -348,7 +372,7 @@ class EvaluationDialog(QDialog):
         self.reports = list(reports or [])
         self._fill_table()
         self._fill_charts()
-        source = self.current_source().label
+        source = self._report_source().label
         self.status.setText(DONE.format(count=len(self.reports), source=source))
 
     def _on_failed(self, message: str) -> None:
@@ -358,6 +382,7 @@ class EvaluationDialog(QDialog):
     def _on_finished(self) -> None:
         self._task = None
         self.busy.stop()
+        self._set_source_controls_enabled(True)
         self.run_button.setEnabled(self._source_ready())
         self.evaluation_finished.emit()
 
@@ -369,6 +394,11 @@ class EvaluationDialog(QDialog):
     def closeEvent(self, event) -> None:
         self.wait_for_evaluation()
         super().closeEvent(event)
+
+    def reject(self) -> None:
+        """Stäng-knappen och Esc väntar in körningen som fönsterstängningen (TASK-181)."""
+        self.wait_for_evaluation()
+        super().reject()
 
     def _fill_table(self) -> None:
         """Fyller sammanfattningen med de kolumner källan kan svara på."""
@@ -389,12 +419,12 @@ class EvaluationDialog(QDialog):
     def _columns(self) -> tuple[str, ...]:
         if self._is_dataset():
             return DATASET_COLUMNS
-        if self.current_source().temporal:
+        if self._report_source().temporal:
             return DETECTION_COLUMNS + STABILITY_COLUMNS
         return DETECTION_COLUMNS
 
     def _is_dataset(self) -> bool:
-        return self.current_source().kind == SOURCE_DATASET
+        return self._report_source().kind == SOURCE_DATASET
 
     def _run_name(self, report: dict) -> str:
         """Modellens visningsnamn ur rapportens körnings-id."""
@@ -427,7 +457,7 @@ class EvaluationDialog(QDialog):
             _number(detections.get("mean_confidence")),
         ]
         stability = report.get("stability")
-        if self.current_source().temporal:
+        if self._report_source().temporal:
             stability = stability or {}
             row.extend(
                 [
@@ -512,7 +542,7 @@ class EvaluationDialog(QDialog):
         )
         self.detection_chart.setVisible(self.detection_chart.has_data())
         self.confidence_chart.setVisible(self.confidence_chart.has_data())
-        if not self.current_source().temporal:
+        if not self._report_source().temporal:
             return
         self.stability_chart.set_data(
             names,

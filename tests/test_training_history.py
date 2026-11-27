@@ -720,3 +720,68 @@ def test_running_training_cannot_be_deleted(qapp, tmp_path):
     assert not view.delete_button.isEnabled()
     assert view.delete_selected() is False
     assert run_dir.is_dir()
+
+
+# --- Trasiga manifest och negativa varaktigheter (TASK-185) ---
+
+
+def test_a_manifest_that_is_not_an_object_is_skipped(tmp_path):
+    """Ett manifest som är en lista får inte krascha historiken (TASK-185)."""
+    trained = tmp_path / "trained"
+    run_dir = trained / "trasig"
+    run_dir.mkdir(parents=True)
+    (run_dir / "training_manifest.json").write_text("[]", encoding="utf-8")
+
+    assert training_runs(trained) == []
+
+
+def test_a_manifest_with_the_wrong_field_types_is_skipped(tmp_path):
+    """Fel typ på ett fält ska hoppa över körningen, inte kasta (TASK-185)."""
+    trained = tmp_path / "trained"
+    run_dir = trained / "trasig"
+    weights = run_dir / "yolo" / "weights" / "best.pt"
+    weights.parent.mkdir(parents=True)
+    weights.write_bytes(b"vikter")
+    (run_dir / "training_manifest.json").write_text(
+        json.dumps(
+            {
+                "family": "yolo",
+                "weights_relative": "yolo/weights/best.pt",
+                "epochs": "många",
+                "metrics": "inte en dict",
+                "classes": 3,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    runs = training_runs(trained)
+
+    assert len(runs) == 1
+    assert runs[0].epochs == 0
+    assert runs[0].metrics == {}
+    assert runs[0].classes == []
+
+
+def test_a_negative_duration_is_shown_as_zero(tmp_path):
+    """En negativ varaktighet ska visas som 0 s, inte som -1 h 59 min (TASK-185)."""
+    run = TrainingRun(
+        run_id="korning",
+        run_dir=tmp_path,
+        family="yolo",
+        base_weights="yolo26n.pt",
+        weights=tmp_path / "best.pt",
+        epochs=1,
+        epochs_completed=1,
+        status="completed",
+        started=None,
+        finished=None,
+        duration_seconds=-60.0,
+        metrics={},
+        classes=[],
+        dataset_yaml="",
+        imgsz=640,
+        batch=16,
+    )
+
+    assert run.duration_text == "0 s"

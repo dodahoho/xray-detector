@@ -23,8 +23,10 @@ class _FakeResponse:
     def __init__(self, payload: bytes) -> None:
         self.payload = payload
 
-    def read(self) -> bytes:
-        return self.payload
+    def read(self, _size: int = -1) -> bytes:
+        # som en riktig ström: tomt när allt är läst, annars loopar kopieringen
+        payload, self.payload = self.payload, b""
+        return payload
 
     def __enter__(self):
         return self

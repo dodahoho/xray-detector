@@ -6,7 +6,10 @@ de globala inställningarna, och då skrivs filen. Vikterna anges relativt
 models_dir, så listan följer med när katalogen pekas om i config.yaml.
 """
 
+import contextlib
+import os
 import shutil
+import tempfile
 import urllib.request
 from dataclasses import dataclass, replace
 from json import load as json_load
@@ -68,12 +71,21 @@ def _slug(text: str) -> str:
 
 def _unique_key(label: str, taken: set[str]) -> str:
     base = _slug(label)
+    if base.startswith(TRAINED_KEY_PREFIX):
+        # en egen modell får aldrig se ut som en tränad körning: då hade den
+        # behandlats som en körning och kunnat radera fel post (TASK-185)
+        base = f"model-{base}"
     key = base
     index = 2
     while key in taken:
         key = f"{base}-{index}"
         index += 1
     return key
+
+
+def _label(label: str | None, fallback: str) -> str:
+    """Etiketten, eller filstammen när den är tom (TASK-185)."""
+    return (label or "").strip() or fallback
 
 
 def _spec_from_entry(entry) -> ModelSpec | None:
@@ -137,18 +149,40 @@ class ModelCatalog:
             raise ValueError(f"Filen finns inte: {source}")
         target = self._free_path(source.name)
         shutil.copy2(source, target)
-        return self._append(target.name, label or source.stem, family)
+        return self._append(target.name, _label(label, source.stem), family)
 
     def add_from_url(self, url: str, label: str | None = None) -> ModelSpec:
-        """Laddar ner en viktfil till models_dir och lägger till den i listan."""
-        name = Path(urlparse(url).path).name
+        """Laddar ner en viktfil till models_dir och lägger till den i listan.
+
+        Bara http och https tillåts, filen strömmas till en temporärfil som
+        byts ut atomärt, och en avbruten nedladdning lämnar inget kvar
+        (TASK-185).
+        """
+        parsed = urlparse(url)
+        if parsed.scheme not in ("http", "https"):
+            raise ValueError(f"Adressen måste vara http eller https: {url}")
+        name = Path(parsed.path).name
         family = family_for(Path(name))
         if family is None:
             raise ValueError(f"Adressen pekar inte på en viktfil: {url}")
         target = self._free_path(name)
-        with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:
-            target.write_bytes(response.read())
-        return self._append(target.name, label or Path(name).stem, family)
+        self._download(url, target)
+        return self._append(target.name, _label(label, Path(name).stem), family)
+
+    def _download(self, url: str, target: Path) -> None:
+        """Strömmar ner filen till en temporärfil och byter ut målet atomärt."""
+        handle, tmp_name = tempfile.mkstemp(dir=str(target.parent), suffix=".part")
+        try:
+            with os.fdopen(handle, "wb") as file:
+                with urllib.request.urlopen(url, timeout=DOWNLOAD_TIMEOUT_S) as response:
+                    shutil.copyfileobj(response, file)
+                file.flush()
+                os.fsync(file.fileno())
+            os.replace(tmp_name, target)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
+            raise
 
     def remove(self, key: str) -> None:
         """Tar bort modellen ur listan; viktfilen ligger kvar i models_dir."""

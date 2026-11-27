@@ -228,7 +228,9 @@ def _write_manifest(args: TrainArgs, run_dir: Path, state: _RunState) -> None:
         return
     metrics = dict(state.metrics)
     if not metrics:
-        metrics = _read_metrics(run_dir / YOLO_RUN_DIR / "results.csv")
+        # samma fil som rapportören läser, så RF-DETR inte letar i YOLO:s
+        # results.csv (TASK-182)
+        metrics = _read_metrics(_metrics_path(args, run_dir))
     started = args.started
     finished = None if state.status == "running" else datetime.now(UTC)
     manifest = {
@@ -424,6 +426,8 @@ def main() -> None:
     args.started = datetime.now(UTC)
 
     device = resolve_device(args.device)
+    # manifestet sparar enheten som faktiskt används, inte den begärda (TASK-182)
+    args.device = device
     print(f"Träning på enhet: {device}")
     run_dir = _prepare_run_dir(args)
     args.output_path = run_dir
@@ -431,19 +435,24 @@ def main() -> None:
     state = _RunState()
     reporter = _start_reporter(args, run_dir, state)
     progress = ProgressReporter()
+    failure: BaseException | None = None
     try:
         if args.family == "rfdetr":
             _train_rfdetr(args, device)
         else:
             _train_yolo(args, device, progress)
     except BaseException as exc:
-        state.status = "aborted"
-        state.reason = str(exc) or type(exc).__name__
-        state.stop_reason = "error"
+        failure = exc
         raise
     finally:
+        # rapportören stoppas innan tillståndet ändras, så den inte hinner
+        # skriva ett manifest med halva fel-tillståndet (TASK-182)
         reporter.stop()
         reporter.join(timeout=5)
+        if failure is not None:
+            state.status = "aborted"
+            state.reason = str(failure) or type(failure).__name__
+            state.stop_reason = "error"
         _finish_state(args, state)
         if state.stop_reason == "overfitting" and state.reason is not None:
             print(abort_line(state.reason), flush=True)

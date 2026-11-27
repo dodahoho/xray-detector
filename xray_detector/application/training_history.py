@@ -78,7 +78,8 @@ class TrainingRun:
         seconds = self.duration_seconds
         if seconds is None:
             return UNKNOWN
-        minutes, rest = divmod(round(seconds), 60)
+        # en negativ varaktighet är en trasig tidsstämpel, inte "-1 h 59 min"
+        minutes, rest = divmod(round(max(0.0, seconds)), 60)
         hours, minutes = divmod(minutes, 60)
         if hours:
             return f"{hours} h {minutes} min"
@@ -152,40 +153,78 @@ def training_runs(trained_dir: Path) -> list[TrainingRun]:
 
 
 def _read_run(trained_dir: Path, manifest_path: Path) -> TrainingRun | None:
+    """En körning ur sitt manifest; None när manifestet är trasigt (TASK-185).
+
+    Ett manifest kan vara en lista, sakna fält eller ha fel typ på ett fält.
+    Hela läsningen ligger därför i samma skydd: en trasig körning ska hoppas
+    över i stället för att krascha hela historiken.
+    """
     try:
         with open(manifest_path, encoding="utf-8") as file:
             manifest = json_load(file)
-        weights = manifest_path.parent / manifest["weights_relative"]
+        if not isinstance(manifest, dict):
+            return None
+        weights = manifest_path.parent / str(manifest["weights_relative"])
         if not weights.is_file():
             return None
         run_dir = manifest_path.parent
         run_id = run_dir.relative_to(trained_dir).as_posix()
         family = str(manifest["family"])
-    except (OSError, ValueError, KeyError):
+        started = manifest.get("started") or manifest.get("date")
+        finished = manifest.get("finished")
+        return TrainingRun(
+            run_id=run_id,
+            run_dir=run_dir,
+            family=family,
+            base_weights=str(manifest.get("base_weights") or ""),
+            weights=weights,
+            epochs=_int(manifest.get("epochs")),
+            epochs_completed=_int(manifest.get("epochs_completed")),
+            status=str(manifest.get("status") or "completed"),
+            started=started,
+            finished=finished,
+            duration_seconds=_duration(manifest, started, finished),
+            metrics=_metrics(manifest.get("metrics")),
+            classes=_classes(manifest.get("classes")),
+            dataset_yaml=str(manifest.get("dataset_yaml") or ""),
+            imgsz=_optional_int(manifest.get("imgsz")),
+            batch=_optional_int(manifest.get("batch")),
+            stop_reason=manifest.get("stop_reason"),
+            name=str(manifest.get("name") or ""),
+            base_name=str(manifest.get("base_model_name") or ""),
+        )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    started = manifest.get("started") or manifest.get("date")
-    finished = manifest.get("finished")
-    return TrainingRun(
-        run_id=run_id,
-        run_dir=run_dir,
-        family=family,
-        base_weights=str(manifest.get("base_weights") or ""),
-        weights=weights,
-        epochs=int(manifest.get("epochs") or 0),
-        epochs_completed=int(manifest.get("epochs_completed") or 0),
-        status=str(manifest.get("status") or "completed"),
-        started=started,
-        finished=finished,
-        duration_seconds=_duration(manifest, started, finished),
-        metrics=dict(manifest.get("metrics") or {}),
-        classes=[str(name) for name in manifest.get("classes") or []],
-        dataset_yaml=str(manifest.get("dataset_yaml") or ""),
-        imgsz=manifest.get("imgsz"),
-        batch=manifest.get("batch"),
-        stop_reason=manifest.get("stop_reason"),
-        name=str(manifest.get("name") or ""),
-        base_name=str(manifest.get("base_model_name") or ""),
-    )
+
+
+def _int(value) -> int:
+    """Heltal ur ett manifestfält; ett trasigt värde blir 0."""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _optional_int(value) -> int | None:
+    """Heltal eller None, så ett trasigt fält inte kastar."""
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _metrics(value) -> dict:
+    """Metrics-dicten ur manifestet; allt annat blir en tom dict."""
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _classes(value) -> list[str]:
+    """Klasslistan ur manifestet; allt annat blir en tom lista."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    return [str(name) for name in value]
 
 
 def _duration(manifest: dict, started, finished) -> float | None:

@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
 
 from xray_detector.application import model_registry
 from xray_detector.application.app_config import file_logger, log_path
-from xray_detector.application.background_task import BackgroundTask
 from xray_detector.application.training_history import run_epochs
 from xray_detector.application.training_service import TrainingService
 from xray_detector.domain.config import AppConfig
@@ -83,8 +82,6 @@ class TrainingView(QWidget):
         self.settings = settings
         self.training_service = TrainingService()
         self.worker = None
-        # datasetexporten som körs i bakgrunden vid start (TASK-151)
-        self._export_task: BackgroundTask | None = None
         self.training_log = None
         # körningens id, samma sträng i app.log och training.log (TASK-101)
         self.run_id = None
@@ -97,6 +94,8 @@ class TrainingView(QWidget):
         # senaste förloppseventet inom epoken (TASK-96)
         self._progress_event = None
         self.training_service.worker_created.connect(self._on_worker_created)
+        # exporten och spärren mot samtidiga jobb ägs av tjänsten (TASK-182)
+        self.training_service.status_changed.connect(self.status_changed.emit)
         self.training_service.scheduler().status_changed.connect(self.status_changed.emit)
         self._activity_filter = _ActivityFilter(self.training_service.scheduler().record_activity)
         QApplication.instance().installEventFilter(self._activity_filter)
@@ -293,7 +292,8 @@ class TrainingView(QWidget):
         if self.run_combo.currentData() == "direct":
             self.start_button.setText(mnemonic("Starta träning", "R"))
         else:
-            self.start_button.setText(mnemonic("Schemalägg träning", "S"))
+            # M, inte S: Dataset-fliken har redan Alt+S (TASK-186)
+            self.start_button.setText(mnemonic("Schemalägg träning", "M"))
 
     def _on_imgsz_changed(self, _value: int) -> None:
         """Ett eget val stannar kvar när datasetet ändras (TASK-80)."""
@@ -485,38 +485,31 @@ class TrainingView(QWidget):
             night_start=str(self.settings.value(NIGHT_START_KEY, "")),
             night_end=str(self.settings.value(NIGHT_END_KEY, "")),
         )
+        # ett köat jobb ska gå att avbryta innan det startar (TASK-186)
+        self.abort_button.setEnabled(True)
 
     def _start_direct(self, config: TrainConfig, export) -> None:
-        """Exporterar datasetet i bakgrunden och startar sedan träningen (TASK-151).
+        """Startar träningen direkt via tjänsten (TASK-151, TASK-182).
 
         Exporten låg tidigare i GUI-tråden och frös vyn medan katalogen tömdes
-        och alla bilder kopierades.
+        och alla bilder kopierades. Flödet ägs nu av TrainingService, så vyn och
+        schemaläggaren inte längre har var sin kopia.
         """
-        if self._export_task is not None:
-            return
-        self.status_changed.emit("Exporterar datasetet...")
-        task = BackgroundTask(export)
-        task.succeeded.connect(lambda path: self._on_exported(config, path))
-        task.failed.connect(
-            lambda message: self.status_changed.emit(
-                f"Kunde inte exportera datasetet: {message}"
-            )
-        )
-        task.finished.connect(self._on_export_finished)
-        self._export_task = task
-        task.start()
-
-    def _on_exported(self, config: TrainConfig, path) -> None:
-        config.dataset_yaml = Path(path)
-        self.training_service.create_worker(config)
-
-    def _on_export_finished(self) -> None:
-        self._export_task = None
+        self.training_service.start(config, export)
 
     def wait_for_export(self, timeout_ms: int = 10000) -> None:
         """Väntar in en pågående datasetexport (tester och stängning)."""
-        if self._export_task is not None:
-            self._export_task.wait(timeout_ms)
+        self.training_service.wait_for_export(timeout_ms)
+
+    def shutdown(self, timeout_ms: int = 10000) -> None:
+        """Stoppar schemaläggaren och aktivitetsfiltret vid avslut (TASK-186).
+
+        Utan det kan ett schemalagt jobb starta efter att fönstret stängts, och
+        det globala eventfiltret lever vidare i QApplication.
+        """
+        self.training_service.scheduler().stop()
+        QApplication.instance().removeEventFilter(self._activity_filter)
+        self.wait_for_export(timeout_ms)
 
     def _on_worker_created(self, worker) -> None:
         """Kopplar en (direkt eller schemalagd) worker till loggen och startar den."""
@@ -651,6 +644,7 @@ class TrainingView(QWidget):
             self.training_service.cancel()
         elif self.training_service.scheduler().has_queued():
             self.training_service.scheduler().cancel()
+            self.abort_button.setEnabled(False)
 
     def active_worker(self):
         return self.worker
@@ -667,6 +661,8 @@ class TrainingView(QWidget):
         self._clear_epoch_progress()
         self.training_finished.emit()
         self.refresh_dataset_info()
+        # den nya körningen ska synas i basmodellistan direkt (TASK-186)
+        self.refresh_models()
         self.history.set_training_active(False)
         self.history.refresh()
 

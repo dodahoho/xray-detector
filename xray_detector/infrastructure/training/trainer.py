@@ -1,3 +1,4 @@
+import codecs
 import sys
 
 from PySide6.QtCore import QObject, QProcess, Signal
@@ -41,6 +42,9 @@ class TrainingWorker(QObject):
         self.config = config
         self._process: QProcess | None = None
         self._buffer = ""
+        # en svensk bokstav kan delas mitt i en chunk, så avkodaren håller
+        # reda på de byte som ännu inte bildar ett helt tecken (TASK-182)
+        self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def command(self) -> list[str]:
         """Kommandorad för träningsprocessen (testbar)."""
@@ -78,6 +82,7 @@ class TrainingWorker(QObject):
 
     def start(self) -> None:
         self._buffer = ""
+        self._decoder.reset()
         self._process = QProcess(self)
         self._process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         self._process.readyReadStandardOutput.connect(self._on_stdout)
@@ -88,8 +93,8 @@ class TrainingWorker(QObject):
     def _on_stdout(self) -> None:
         if self._process is None:
             return
-        data = bytes(self._process.readAllStandardOutput()).decode("utf-8", errors="replace")
-        self._buffer += data
+        data = bytes(self._process.readAllStandardOutput())
+        self._buffer += self._decoder.decode(data)
         *lines, self._buffer = self._buffer.split("\n")
         for line in lines:
             self._emit_line(line.rstrip("\r"))
@@ -136,12 +141,19 @@ class TrainingWorker(QObject):
         if text.strip():
             self.progress.emit(text.rstrip())
 
-    def _on_finished(self, exit_code: int, _status) -> None:
+    def _on_finished(self, exit_code: int, status) -> None:
+        # det som ligger kvar i röret läses innan bufferten töms (TASK-182)
+        self._on_stdout()
+        self._buffer += self._decoder.decode(b"", final=True)
         if self._buffer.strip():
             self._emit_line(self._buffer.rstrip("\r"))
         self._buffer = ""
-        ok = exit_code == 0
-        self.finished_training.emit(ok, f"Träning avslutad (kod {exit_code})")
+        crashed = status == QProcess.ExitStatus.CrashExit
+        ok = exit_code == 0 and not crashed
+        message = (
+            "Träningen kraschade" if crashed else f"Träning avslutad (kod {exit_code})"
+        )
+        self.finished_training.emit(ok, message)
 
     def is_running(self) -> bool:
         return (
@@ -157,6 +169,13 @@ class TrainingWorker(QObject):
         if not self._process.waitForFinished(3000):
             self._process.kill()
             self._process.waitForFinished(2000)
+
+    def wait_for_finish(self, timeout_ms: int = 5000) -> None:
+        """Väntar in processen, så den inte rivs medan den kör (TASK-186)."""
+        if self._process is None:
+            return
+        if self._process.state() != QProcess.ProcessState.NotRunning:
+            self._process.waitForFinished(timeout_ms)
 
 
 def _split_at_marker(text: str, marker: str) -> tuple[str, str | None]:

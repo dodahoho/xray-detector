@@ -113,6 +113,9 @@ class DetectionView(QWidget):
         self._model_task: BackgroundTask | None = None
         self._device_task: BackgroundTask | None = None
         self._loading_spec = None
+        self._loaded_key: str | None = None
+        self._startup_loaded = False
+        self._device_checked = False
         self._model_started: float | None = None
         # modellnyckel -> modellens klassnamn, så klassfiltret kan listas även
         # när detektorn är pausad (TASK-53)
@@ -213,6 +216,17 @@ class DetectionView(QWidget):
             if field.focusPolicy() != Qt.FocusPolicy.NoFocus:
                 field.installEventFilter(self._capture_key_filter)
 
+    def showEvent(self, event) -> None:
+        """Laddar standardmodellen när vyn visas första gången (TASK-180).
+
+        Laddningen väntar tills vyn faktiskt syns, så en vy som bara byggs upp
+        (till exempel i ett test) inte startar en modell i onödan.
+        """
+        super().showEvent(event)
+        if not self._startup_loaded:
+            self._startup_loaded = True
+            self._ensure_model_loaded()
+
     def _update_resources(self) -> None:
         """Uppdaterar resursstaplarna med ett nytt ögonblicksvärde (TASK-31)."""
         self._apply_usage(self.resource_monitor.sample())
@@ -297,17 +311,34 @@ class DetectionView(QWidget):
 
     def _on_manage_models(self) -> None:
         """Öppnar modelldialogen som ersätter inställningsfliken (TASK-156)."""
-        if self._model_dialog is None:
-            self._model_dialog = SettingsDialog(
-                MANAGE_MODELS_TITLE, [self.model_section], self.window()
-            )
-        self.model_section.refresh()
-        self._model_dialog.exec()
+        dialog = SettingsDialog(
+            MANAGE_MODELS_TITLE, [self.model_section], self.window()
+        )
+        # dialogen frigörs när den stängs, så referensen får inte leva kvar
+        self._model_dialog = dialog
+        try:
+            self.model_section.refresh()
+            dialog.exec()
+        finally:
+            self._model_dialog = None
 
     def _on_models_changed(self) -> None:
         """En ändrad modellista slår igenom i väljaren och i träningsvyn."""
         self.refresh_models()
+        self._ensure_model_loaded()
         self.models_changed.emit()
+
+    def _ensure_model_loaded(self) -> None:
+        """Laddar vald modell när väljaren pekar på en annan modell än den laddade.
+
+        En borttagen modell lämnar väljaren på en annan post, och då ska
+        strömmen få en reservmodell i stället för att stå kvar med den
+        borttagna (TASK-180).
+        """
+        spec = self._specs.get(self.model_combo.currentData())
+        if spec is None or spec.key == self._loaded_key:
+            return
+        self._on_model_changed()
 
     def set_active_run_dir(self, active_run_dir) -> None:
         """Kopplar träningsvyns pågående körning till modelldialogen (TASK-129)."""
@@ -407,6 +438,10 @@ class DetectionView(QWidget):
             )
 
     def _on_frame(self, stream_frame: StreamFrame) -> None:
+        if self._paused:
+            # en ram som hann iväg innan pausen får inte skriva över
+            # pausmeddelandet (TASK-180)
+            return
         panel = self.left if stream_frame.source_id == "left" else self.right
         panel.show_frame(stream_frame)
 
@@ -477,11 +512,22 @@ class DetectionView(QWidget):
         return model_registry.create_detector(spec, threshold)
 
     def _on_model_loaded(self, detector: BaseDetector) -> None:
+        spec = self._loading_spec
+        if self._paused or spec.key != self.model_combo.currentData():
+            # vyn är pausad för träning eller modellen har bytts ut medan den
+            # laddades: detektorn kopplas aldrig in (TASK-180)
+            logging.getLogger("xray").info(
+                "Modell laddad men kastad: %s (pausad=%s)", spec.label, self._paused
+            )
+            return
         self.detector = detector
-        self._model_classes[self._loading_spec.key] = list(detector.class_names)
+        self._loaded_key = spec.key
+        self._model_classes[spec.key] = list(detector.class_names)
         self._apply_class_filter()
         device_label = getattr(detector, "device_label", "")
-        if device_label:
+        # enhetskontrollen är den som äger etiketten (TASK-139): modellen får
+        # bara fylla i den när kontrollen inte hunnit svara än (TASK-180)
+        if device_label and not self._device_checked:
             self.device_label.setText(f"Enhet: {device_label}")
         elapsed = 0.0 if self._model_started is None else time.monotonic() - self._model_started
         logging.getLogger("xray").info(
@@ -496,6 +542,7 @@ class DetectionView(QWidget):
 
     def _on_model_failed(self, message: str) -> None:
         self.detector = None
+        self._loaded_key = None
         self.camera_service.set_detector(None)
         self.error_occurred.emit(f"Kunde inte ladda modell: {message}")
 
@@ -513,6 +560,7 @@ class DetectionView(QWidget):
         task.start()
 
     def _apply_device_status(self, text: str) -> None:
+        self._device_checked = True
         self.device_label.setText(text)
         self.device_label.setStyleSheet(
             f"font-weight: bold; color: {device_color(text)};"
@@ -543,6 +591,7 @@ class DetectionView(QWidget):
         self.camera_service.set_detector(None)
         self.camera_service.stop_all()
         self.detector = None
+        self._loaded_key = None
         for panel in (self.left, self.right):
             panel.clear_overlay()
             panel.show_paused()
@@ -580,5 +629,7 @@ class DetectionView(QWidget):
         self.resume_streams()
 
     def stop(self) -> None:
+        """Stoppar strömmarna och resurstimern, så inget lever vidare efter avslut."""
+        self.resource_timer.stop()
         self.camera_service.stop_all()
         self.wait_for_background()

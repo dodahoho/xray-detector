@@ -239,8 +239,8 @@ def test_training_start_does_not_block_on_the_export(qapp, config, settings, mon
     view._on_start()
 
     # anropet är tillbaka medan exporten ännu väntar
-    assert view._export_task is not None
-    assert not view._export_task.is_done()
+    assert view.training_service._export_task is not None
+    assert not view.training_service._export_task.is_done()
     release.set()
     view.wait_for_export()
 

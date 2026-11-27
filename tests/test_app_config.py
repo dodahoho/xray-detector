@@ -96,3 +96,52 @@ def test_an_empty_yaml_file_is_accepted(tmp_path):
 
     assert apply_yaml_overrides(config, yaml)
     assert config.default_model == "yolo26m"
+
+
+# --- Kataloger och logghandlers (TASK-185) ---
+
+
+def test_config_yaml_still_creates_the_directories(tmp_path):
+    """Katalogerna säkerställs även när config.yaml styr dem (TASK-185)."""
+    from xray_detector.application.app_config import load_config_with_yaml
+
+    config_dir = tmp_path / "konfig"
+    config_dir.mkdir()
+    data_dir = tmp_path / "data"
+    (config_dir / "config.yaml").write_text(
+        f"data_dir: {data_dir.as_posix()}\n", encoding="utf-8"
+    )
+
+    config, used = load_config_with_yaml(config_dir)
+
+    assert used == config_dir / "config.yaml"
+    assert config.data_dir == data_dir
+    assert data_dir.is_dir()
+
+
+def test_setup_logging_replaces_the_old_app_log_handler(tmp_path):
+    """En ny loggkatalog ska ersätta den gamla handlern, inte lägga till en (TASK-185)."""
+    import logging
+    from logging.handlers import RotatingFileHandler
+
+    from xray_detector.application.app_config import setup_logging
+
+    root = logging.getLogger()
+    before = list(root.handlers)
+    try:
+        setup_logging(tmp_path / "forsta")
+        setup_logging(tmp_path / "andra")
+
+        handlers = [
+            handler
+            for handler in root.handlers
+            if isinstance(handler, RotatingFileHandler)
+            and Path(handler.baseFilename).name == "app.log"
+        ]
+        assert len(handlers) == 1
+        assert Path(handlers[0].baseFilename).parent == tmp_path / "andra"
+    finally:
+        for handler in list(root.handlers):
+            if handler not in before:
+                root.removeHandler(handler)
+                handler.close()

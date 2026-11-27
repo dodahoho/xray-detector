@@ -520,3 +520,87 @@ def test_the_main_window_pauses_the_detection_during_the_evaluation(
     window.training_view.history.evaluation_finished.emit()
 
     assert calls == ["paus", "igång"]
+
+
+def test_the_source_controls_are_locked_while_the_evaluation_runs(qapp, tmp_path):
+    """Källväljarna ska vara låsta under körningen (TASK-181)."""
+    _write_images(tmp_path / "bilder", 2)
+    dialog = _dialog(
+        [_run(tmp_path)],
+        _StubDataset(tmp_path / "bilder"),
+        tmp_path / "bilder",
+        detector_factory=lambda _run: _FakeDetector({"1": [[0, 0, 5, 5]]}),
+        auto_run=False,
+    )
+    dialog.source_combo.setCurrentIndex(dialog.source_combo.findData(SOURCE_FOLDER))
+    dialog.path_edit.setText(str(tmp_path / "bilder"))
+
+    dialog.run_evaluation()
+
+    assert not dialog.source_combo.isEnabled()
+    assert not dialog.split_combo.isEnabled()
+    assert not dialog.path_edit.isEnabled()
+    assert not dialog.browse_button.isEnabled()
+
+    _wait(dialog)
+
+    assert dialog.source_combo.isEnabled()
+    assert dialog.path_edit.isEnabled()
+
+
+def test_the_result_names_the_source_that_was_evaluated(qapp, tmp_path):
+    """Statusen namnger källan som kördes, inte vad väljaren visar efteråt (TASK-181)."""
+    _write_images(tmp_path / "bilder", 2)
+    dialog = _dialog(
+        [_run(tmp_path)],
+        _StubDataset(tmp_path / "bilder"),
+        tmp_path / "bilder",
+        detector_factory=lambda _run: _FakeDetector({"1": [[0, 0, 5, 5]]}),
+        auto_run=False,
+    )
+    dialog.source_combo.setCurrentIndex(dialog.source_combo.findData(SOURCE_FOLDER))
+    dialog.path_edit.setText(str(tmp_path / "bilder"))
+    dialog.run_evaluation()
+
+    # väljaren ändras programmatiskt medan körningen pågår
+    dialog.source_combo.setCurrentIndex(dialog.source_combo.findData(SOURCE_VIDEO))
+    _wait(dialog)
+
+    assert "Bildmapp" in dialog.status.text()
+    assert dialog._report_source().kind == SOURCE_FOLDER
+
+
+def test_closing_with_escape_waits_for_the_evaluation(qapp, tmp_path):
+    """Stäng och Esc väntar in körningen som fönsterstängningen (TASK-181)."""
+    _write_images(tmp_path / "bilder", 2)
+    dialog = _dialog(
+        [_run(tmp_path)],
+        _StubDataset(tmp_path / "bilder"),
+        tmp_path / "bilder",
+        detector_factory=lambda _run: _FakeDetector({"1": [[0, 0, 5, 5]]}),
+        auto_run=False,
+    )
+    dialog.source_combo.setCurrentIndex(dialog.source_combo.findData(SOURCE_FOLDER))
+    dialog.path_edit.setText(str(tmp_path / "bilder"))
+    dialog.run_evaluation()
+
+    dialog.reject()
+
+    assert dialog._task is None, "dialogen stängdes medan körningen pågick"
+
+
+def test_an_empty_run_list_does_not_crash_the_dialog(qapp):
+    """En tom körningslista ska ge en tom dialog, inte en krasch (TASK-181)."""
+    dialog = _dialog([], auto_run=False)
+
+    assert dialog.split_combo.count() >= 1
+    assert not dialog.run_button.isEnabled()
+
+
+def test_the_dialog_is_deleted_when_it_closes(qapp, tmp_path):
+    """Stängda dialoger ska frigöras ur minnet (TASK-181)."""
+    from PySide6.QtCore import Qt
+
+    dialog = _dialog([_run(tmp_path)], auto_run=False)
+
+    assert dialog.testAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)

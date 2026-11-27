@@ -99,8 +99,8 @@ def test_scheduled_job_exports_when_it_starts(qapp, tmp_path):
 
     scheduler._last_activity -= 31 * 60
     scheduler._check()
-    assert scheduler._export_task is not None
-    scheduler._export_task.wait()
+    assert service._export_task is not None
+    service._export_task.wait()
     assert exported == [True]
     assert len(workers) == 1
     assert workers[0].dataset_yaml == tmp_path / "exports" / "yolo" / "data.yaml"
@@ -162,7 +162,63 @@ def test_start_button_says_schedule_when_the_run_is_queued(qapp, tmp_path):
 
     for mode in ("night", "inactivity"):
         view.run_combo.setCurrentIndex(view.run_combo.findData(mode))
-        assert view.start_button.text() == "&Schemalägg träning", mode
+        assert view.start_button.text() == "Sche&malägg träning", mode
 
     view.run_combo.setCurrentIndex(view.run_combo.findData("direct"))
     assert view.start_button.text() == "Sta&rta träning"
+
+
+# --- Tjänsten äger export-sen-träna (TASK-182) ---
+
+
+def test_a_second_start_is_refused_while_a_worker_runs(qapp, tmp_path):
+    """En ny worker får aldrig startas ovanpå en som kör (TASK-182)."""
+    from types import SimpleNamespace
+
+    service = TrainingService()
+    workers = []
+    service.worker_created.connect(workers.append)
+    service.active_worker = SimpleNamespace(is_running=lambda: True)
+
+    assert service.start(make_config(tmp_path)) is False
+    assert workers == []
+
+
+def test_the_export_flow_lives_in_the_service(qapp, tmp_path):
+    """Export-sen-träna är samlat i tjänsten, inte i vyn (TASK-182)."""
+    service = TrainingService()
+    workers = []
+    service.worker_created.connect(workers.append)
+    exported = []
+
+    def export():
+        exported.append(True)
+        return tmp_path / "exports" / "yolo" / "data.yaml"
+
+    assert service.start(make_config(tmp_path), export) is True
+    service.wait_for_export()
+
+    assert exported == [True]
+    assert len(workers) == 1
+    assert workers[0].config.dataset_yaml == tmp_path / "exports" / "yolo" / "data.yaml"
+
+
+def test_cancel_during_the_export_stops_the_training(qapp, tmp_path):
+    """En avbokning under exporten ska hindra träningen från att starta (TASK-182)."""
+    import threading
+
+    service = TrainingService()
+    workers = []
+    service.worker_created.connect(workers.append)
+    release = threading.Event()
+
+    def export():
+        release.wait(5)
+        return tmp_path / "exports" / "yolo" / "data.yaml"
+
+    assert service.start(make_config(tmp_path), export) is True
+    service.cancel()
+    release.set()
+    service.wait_for_export()
+
+    assert workers == []
