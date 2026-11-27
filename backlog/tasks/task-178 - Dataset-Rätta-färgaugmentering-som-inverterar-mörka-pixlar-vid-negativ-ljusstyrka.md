@@ -3,9 +3,10 @@ id: TASK-178
 title: >-
   Dataset - Rätta färgaugmentering som inverterar mörka pixlar vid negativ
   ljusstyrka
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-27T15:41:17Z'
+updated_date: '2026-11-27T18:52:00Z'
 labels: []
 dependencies: []
 references:
@@ -23,16 +24,28 @@ ordinal: 470000
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Negativ ljusstyrka i `adjust_color` klipper värden under 0 till 0 utan att invertera mörka pixlar
-- [ ] #2 Positiv ljusstyrka och kontraständring ger oförändrat korrekt resultat klippt till [0, 255] i uint8
-- [ ] #3 Enhetstest verifierar att svarta och mörka pixlar förblir 0 vid negativ `brightness`
+- [x] #1 Negativ ljusstyrka i `adjust_color` klipper värden under 0 till 0 utan att invertera mörka pixlar
+- [x] #2 Positiv ljusstyrka och kontraständring ger oförändrat korrekt resultat klippt till [0, 255] i uint8
+- [x] #3 Enhetstest verifierar att svarta och mörka pixlar förblir 0 vid negativ `brightness`
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Task description completed
-- [ ] #2 Code reviewed for quality, simplicity, and maintainability
-- [ ] #3 All tests pass
-- [ ] #4 Documentation updated
-- [ ] #5 Code committed
+- [x] #1 Task description completed
+- [x] #2 Code reviewed for quality, simplicity, and maintainability
+- [x] #3 All tests pass
+- [x] #4 Documentation updated
+- [x] #5 Code committed
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+adjust_color klipper nu mot [0, 255] med np.clip i stället för cv2.convertScaleAbs, så en negativ ljusstyrka mörknar bilden i stället för att spegla mörka pixlar. Testerna test_negative_brightness_keeps_dark_pixels_dark och test_positive_brightness_and_contrast_are_clipped_to_uint8 verifierar båda riktningarna.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Negativ ljusstyrka klipper nu mot 0 i stället för att ta absolutbeloppet, så täta röntgenobjekt förblir mörka. Verifierat med tests/test_dataset_variations.py (34 tester) och hela sviten (1154 passed, 1 skipped).
+<!-- SECTION:FINAL_SUMMARY:END -->
