@@ -127,6 +127,9 @@ class MainWindow(QMainWindow):
         helskärm igen i stället för i ett vanligt fönster.
         """
         if self.settings.value("window/fullscreen", False, type=bool):
+            self._was_maximized = self.settings.value(
+                "window/maximized", True, type=bool
+            )
             self.showFullScreen()
         elif self.settings.value("window/maximized", True, type=bool):
             self.showMaximized()
@@ -209,6 +212,9 @@ class MainWindow(QMainWindow):
         logging.getLogger("xray").info("status: %s", message)
 
     def _on_capture(self, captures) -> None:
+        # vänta in eventuell pågående sparning innan fliken öppnas, annars
+        # stänger _on_annotation_saved fliken när föregående sparning blir klar
+        self.annotation_view.wait_for_save()
         # TASK-12: krascsaker skrivning av fangsten direkt vid knapptryck
         pending_group_id = save_pending(self.config.data_dir, captures)
         self._annotation_origin = self.tabs.indexOf(self.detection_view)
@@ -218,6 +224,7 @@ class MainWindow(QMainWindow):
         self.annotation_view.load_captures(captures, pending_group_id)
 
     def _on_open_from_dataset(self, payload) -> None:
+        self.annotation_view.wait_for_save()
         # Fran datasetvyn: antingen en ramlisa (sparade bilder) eller en
         # PendingCapture (osparad fangst, TASK-12). Osp rad fangst behaller sitt
         # grupp-id sa ingen ny pending-kopia skrivs vid ateroppning.
@@ -309,7 +316,8 @@ class MainWindow(QMainWindow):
         self.settings.setValue("window/width", geometry.width())
         self.settings.setValue("window/height", geometry.height())
         self.settings.setValue(
-            "window/maximized", self.isMaximized() and not self.isFullScreen()
+            "window/maximized",
+            self._was_maximized if self.isFullScreen() else self.isMaximized(),
         )
         # kioskläget sparas för sig, så nästa start kan återgå till helskärm
         self.settings.setValue("window/fullscreen", self.isFullScreen())

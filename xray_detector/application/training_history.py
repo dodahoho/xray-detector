@@ -170,8 +170,10 @@ def _read_run(trained_dir: Path, manifest_path: Path) -> TrainingRun | None:
         run_dir = manifest_path.parent
         run_id = run_dir.relative_to(trained_dir).as_posix()
         family = str(manifest["family"])
-        started = manifest.get("started") or manifest.get("date")
-        finished = manifest.get("finished")
+        started = _optional_str(manifest.get("started")) or _optional_str(
+            manifest.get("date")
+        )
+        finished = _optional_str(manifest.get("finished"))
         return TrainingRun(
             run_id=run_id,
             run_dir=run_dir,
@@ -189,12 +191,17 @@ def _read_run(trained_dir: Path, manifest_path: Path) -> TrainingRun | None:
             dataset_yaml=str(manifest.get("dataset_yaml") or ""),
             imgsz=_optional_int(manifest.get("imgsz")),
             batch=_optional_int(manifest.get("batch")),
-            stop_reason=manifest.get("stop_reason"),
+            stop_reason=_optional_str(manifest.get("stop_reason")),
             name=str(manifest.get("name") or ""),
             base_name=str(manifest.get("base_model_name") or ""),
         )
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def _optional_str(value) -> str | None:
+    """Sträng eller None, så icke-strängar i ett trasigt manifest inte kraschar."""
+    return value if isinstance(value, str) and value else None
 
 
 def _int(value) -> int:
@@ -207,7 +214,7 @@ def _int(value) -> int:
 
 def _optional_int(value) -> int | None:
     """Heltal eller None, så ett trasigt fält inte kastar."""
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         return int(value)
@@ -215,9 +222,21 @@ def _optional_int(value) -> int | None:
         return None
 
 
-def _metrics(value) -> dict:
-    """Metrics-dicten ur manifestet; allt annat blir en tom dict."""
-    return dict(value) if isinstance(value, dict) else {}
+def _metrics(value) -> dict[str, float]:
+    """Metrics-dicten ur manifestet med enbart ändliga tal."""
+    if not isinstance(value, dict):
+        return {}
+    cleaned: dict[str, float] = {}
+    for key, raw in value.items():
+        if isinstance(raw, bool) or raw is None:
+            continue
+        try:
+            number = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if number == number and number not in (float("inf"), float("-inf")):
+            cleaned[str(key)] = number
+    return cleaned
 
 
 def _classes(value) -> list[str]:
@@ -229,8 +248,11 @@ def _classes(value) -> list[str]:
 
 def _duration(manifest: dict, started, finished) -> float | None:
     value = manifest.get("duration_seconds")
-    if isinstance(value, (int, float)):
-        return float(value)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = float(value)
+        if number == number and number not in (float("inf"), float("-inf")):
+            return number
+        return None
     if not started or not finished:
         return None
     try:

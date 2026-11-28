@@ -263,6 +263,8 @@ class DetectionView(QWidget):
         )
         self._specs = self.model_combo.specs
         self._select_model(self.model_combo.currentData())
+        if getattr(self, "_initial_model_loaded", False):
+            self._ensure_model_loaded()
 
     def _select_model(self, key: str | None) -> bool:
         """Väljer modellen om den finns och är tillgänglig."""
@@ -309,15 +311,25 @@ class DetectionView(QWidget):
             BadgeSection(self.settings, self._on_badge_delays_changed),
         ]
 
+    def _detach_model_section(self) -> None:
+        """Kopplar loss den återanvända modellsektionen innan dialogen rivs."""
+        if self.model_section.parent() is not None:
+            self.model_section.hide()
+            self.model_section.setParent(None)
+
     def _on_manage_models(self) -> None:
         """Öppnar modelldialogen som ersätter inställningsfliken (TASK-156)."""
         dialog = SettingsDialog(
             MANAGE_MODELS_TITLE, [self.model_section], self.window()
         )
+        # dialogen har WA_DeleteOnClose, så sektionen måste kopplas loss i
+        # finished innan Qt förstör dialogens barn i C++
+        dialog.finished.connect(self._detach_model_section)
         # dialogen frigörs när den stängs, så referensen får inte leva kvar
         self._model_dialog = dialog
         try:
             self.model_section.refresh()
+            self.model_section.show()
             dialog.exec()
         finally:
             self._model_dialog = None
@@ -336,7 +348,13 @@ class DetectionView(QWidget):
         borttagna (TASK-180).
         """
         spec = self._specs.get(self.model_combo.currentData())
-        if spec is None or spec.key == self._loaded_key:
+        if spec is None:
+            if self.detector is not None or self._loaded_key is not None:
+                self.detector = None
+                self._loaded_key = None
+                self.camera_service.set_detector(None)
+            return
+        if spec.key == self._loaded_key:
             return
         self._on_model_changed()
 
@@ -550,6 +568,13 @@ class DetectionView(QWidget):
         self._model_task = None
         self.busy.stop()
         self.model_combo.setEnabled(True)
+        if (
+            not self._paused
+            and self.detection_enabled
+            and self._loading_spec is not None
+            and self._loading_spec.key != self.model_combo.currentData()
+        ):
+            self._ensure_model_loaded()
 
     def check_device(self) -> None:
         """Kontrollerar enheten i en arbetstråd: CUDA-initieringen tar cirka 1 s (TASK-40)."""

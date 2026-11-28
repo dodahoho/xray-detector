@@ -80,7 +80,7 @@ class TrainingView(QWidget):
         self.config = config
         self.dataset_store = dataset
         self.settings = settings
-        self.training_service = TrainingService()
+        self.training_service = TrainingService(self)
         self.worker = None
         self.training_log = None
         # körningens id, samma sträng i app.log och training.log (TASK-101)
@@ -94,10 +94,13 @@ class TrainingView(QWidget):
         # senaste förloppseventet inom epoken (TASK-96)
         self._progress_event = None
         self.training_service.worker_created.connect(self._on_worker_created)
+        self.training_service.export_finished.connect(self._on_export_finished)
         # exporten och spärren mot samtidiga jobb ägs av tjänsten (TASK-182)
         self.training_service.status_changed.connect(self.status_changed.emit)
         self.training_service.scheduler().status_changed.connect(self.status_changed.emit)
-        self._activity_filter = _ActivityFilter(self.training_service.scheduler().record_activity)
+        self._activity_filter = _ActivityFilter(
+            self.training_service.scheduler().record_activity, parent=self
+        )
         QApplication.instance().installEventFilter(self._activity_filter)
         layout = QVBoxLayout(self)
         layout.addLayout(self._build_header())
@@ -495,7 +498,13 @@ class TrainingView(QWidget):
         och alla bilder kopierades. Flödet ägs nu av TrainingService, så vyn och
         schemaläggaren inte längre har var sin kopia.
         """
-        self.training_service.start(config, export)
+        if self.training_service.start(config, export) and self.training_service.is_busy():
+            self.abort_button.setEnabled(True)
+
+    def _on_export_finished(self) -> None:
+        """Återställer avbrytknappen om exporten avbröts eller misslyckades."""
+        if self.worker is None or not self.worker.is_running():
+            self.abort_button.setEnabled(self.training_service.scheduler().has_queued())
 
     def wait_for_export(self, timeout_ms: int = 10000) -> None:
         """Väntar in en pågående datasetexport (tester och stängning)."""
@@ -505,9 +514,13 @@ class TrainingView(QWidget):
         """Stoppar schemaläggaren och aktivitetsfiltret vid avslut (TASK-186).
 
         Utan det kan ett schemalagt jobb starta efter att fönstret stängts, och
-        det globala eventfiltret lever vidare i QApplication.
+        det globala eventfiltret lever vidare i QApplication. En pågående export
+        avbryts innan den väntas in så ingen ny träningsprocess startas under
+        stängningen.
         """
         self.training_service.scheduler().stop()
+        if getattr(self.training_service, "_export_task", None) is not None:
+            self.training_service.cancel()
         QApplication.instance().removeEventFilter(self._activity_filter)
         self.wait_for_export(timeout_ms)
 
@@ -640,8 +653,12 @@ class TrainingView(QWidget):
         self.status_changed.emit(f"Träningen avbröts: {reason}")
 
     def _on_abort(self) -> None:
-        if self.worker is not None and self.worker.is_running():
+        if self.training_service.is_busy():
             self.training_service.cancel()
+            if self.worker is None or not self.worker.is_running():
+                self.abort_button.setEnabled(
+                    self.training_service.scheduler().has_queued()
+                )
         elif self.training_service.scheduler().has_queued():
             self.training_service.scheduler().cancel()
             self.abort_button.setEnabled(False)
@@ -655,7 +672,7 @@ class TrainingView(QWidget):
             self.training_log.info(message)
         logging.getLogger("xray").info("Träning %s avslutad: %s", self.run_id, message)
         self.start_button.setEnabled(True)
-        self.abort_button.setEnabled(False)
+        self.abort_button.setEnabled(self.training_service.scheduler().has_queued())
         self.overfitting_check.setEnabled(True)
         # ett avslutat lopp får inte lämna kvar ett förlopp som ser pågående ut
         self._clear_epoch_progress()

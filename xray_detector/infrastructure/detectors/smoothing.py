@@ -37,6 +37,7 @@ class _Track:
     confidence: float
     hits: int = 1
     missed: int = 0
+    elapsed_dt: float = 0.0
 
 
 class DetectionSmoother:
@@ -78,11 +79,16 @@ class DetectionSmoother:
             index = self._best_match(track, detections, used)
             if index is None:
                 track.missed += 1
+                track.elapsed_dt += step
                 continue
             used.add(index)
             detection = detections[index]
             target = [detection.x1, detection.y1, detection.x2, detection.y2]
-            predicted = _extrapolate(track.box, track.velocity, step)
+            # tiden sedan senaste träffen, så missade bildrutor inte ger en
+            # konstgjord hastighetsspik när objektet kommer tillbaka (TASK-180)
+            total_dt = track.elapsed_dt + step
+            track_step = total_dt if 0 < total_dt <= MAX_DT else 0.0
+            predicted = _extrapolate(track.box, track.velocity, track_step)
             residual = [
                 new - old for new, old in zip(target, predicted, strict=True)
             ]
@@ -90,16 +96,17 @@ class DetectionSmoother:
                 old + self.alpha * error
                 for old, error in zip(predicted, residual, strict=True)
             ]
-            if step:
+            if track_step:
                 # andra träffen saknar hastighet: ta hela felet, så rutan inte
                 # börjar sitt liv med att släpa efter
                 gain = 1.0 if track.hits == 1 else self.beta
                 track.velocity = [
-                    velocity + gain / max(step, MIN_DT) * error
+                    velocity + gain / max(track_step, MIN_DT) * error
                     for velocity, error in zip(track.velocity, residual, strict=True)
                 ]
             track.confidence = detection.confidence
             track.missed = 0
+            track.elapsed_dt = 0.0
             track.hits += 1
         for index, detection in enumerate(detections):
             if index not in used:

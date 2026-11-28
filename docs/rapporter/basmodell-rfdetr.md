@@ -1,6 +1,6 @@
 # Basmodellens betydelse vid ett litet dataset
 
-**Uppgift:** TASK-178 · **Basmodeller:** RF-DETR large (COCO) och RF-DETR large dvxray · **Epoker:** 100 · **Bildstorlek:** 800 · **Batch:** 8
+**Uppgift:** TASK-191 · **Basmodeller:** RF-DETR large (COCO) och RF-DETR large dvxray · **Epoker:** 100 · **Bildstorlek:** 800 · **Batch:** 8
 
 Rapporten mäter om det lönar sig att utgå från en basmodell som redan är tränad på röntgenbilder när datasetet är litet. Samma dataset tränas från RF-DETR large, som bara sett vanliga foton, och från RF-DETR large dvxray, som är tränad på röntgenbilder. Båda utvärderas mot samma fasta delmängd av appens dataset och mot samma oannoterade röntgenbilder utanför träningen.
 

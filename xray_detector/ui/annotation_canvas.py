@@ -578,14 +578,16 @@ class AnnotationCanvas(QWidget):
             image_pos = self._clamp_to_image(self._to_image(pos - self._image_origin()))
             rect = self.selected.rect
             before = QRect(rect)
+            max_x = max(0, self.image.width() - 1)
+            max_y = max(0, self.image.height() - 1)
             if "left" in self._handle:
-                rect.setLeft(min(image_pos.x(), rect.right() - MIN_SIZE))
+                rect.setLeft(max(0, min(image_pos.x(), rect.right() - MIN_SIZE)))
             if "right" in self._handle:
-                rect.setRight(max(image_pos.x(), rect.left() + MIN_SIZE))
+                rect.setRight(min(max_x, max(image_pos.x(), rect.left() + MIN_SIZE)))
             if "top" in self._handle:
-                rect.setTop(min(image_pos.y(), rect.bottom() - MIN_SIZE))
+                rect.setTop(max(0, min(image_pos.y(), rect.bottom() - MIN_SIZE)))
             if "bottom" in self._handle:
-                rect.setBottom(max(image_pos.y(), rect.top() + MIN_SIZE))
+                rect.setBottom(min(max_y, max(image_pos.y(), rect.top() + MIN_SIZE)))
             if rect != before:
                 self._drag_changed = True
             self.update()
@@ -604,17 +606,18 @@ class AnnotationCanvas(QWidget):
             bottom_right = self._clamp_to_image(
                 self._to_image(self._drag_rect.bottomRight() - self._image_origin())
             )
-            item = RectItem(
-                top_left.x(),
-                top_left.y(),
-                bottom_right.x(),
-                bottom_right.y(),
-                self.class_name or "objekt",
-            )
-            self.rects.append(item)
-            self.selected = item
-            self._mark_dirty()
-            self.selection_changed.emit(item)
+            if bottom_right.x() > top_left.x() and bottom_right.y() > top_left.y():
+                item = RectItem(
+                    top_left.x(),
+                    top_left.y(),
+                    bottom_right.x(),
+                    bottom_right.y(),
+                    self.class_name or "objekt",
+                )
+                self.rects.append(item)
+                self.selected = item
+                self._mark_dirty()
+                self.selection_changed.emit(item)
         if (
             self._mode in ("move", "resize")
             and self.selected is not None

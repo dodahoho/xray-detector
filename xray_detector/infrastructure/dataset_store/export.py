@@ -231,13 +231,16 @@ def train_val_counts(
 def _write_image_list(path: Path, images_dir: Path, images: list[dict]) -> None:
     """Skriver en bildlista som ultralytics läser: en sökväg per rad.
 
-    Sökvägarna är relativa mot listfilens katalog, så exporten går att flytta
-    till en annan maskin utan att peka på den här datorns kataloger (TASK-184).
+    Sökvägarna inleds med ``./`` relativt listfilens katalog: ultralytics
+    expanderar bara ``./``-rader mot listfilens förälder, och ``img2label_paths``
+    kräver en inledande separator före ``images/`` (TASK-184).
     """
-    lines = [
-        f"{Path(os.path.relpath(images_dir / image['file_name'], path.parent)).as_posix()}\n"
-        for image in images
-    ]
+    lines = []
+    for image in images:
+        rel = Path(os.path.relpath(images_dir / image["file_name"], path.parent)).as_posix()
+        if not rel.startswith("./") and not rel.startswith("../"):
+            rel = f"./{rel}"
+        lines.append(f"{rel}\n")
     path.write_text("".join(lines), encoding="utf-8")
 
 
@@ -270,7 +273,13 @@ def export_yolo(store: DatasetStore, export_root: Path, ratio: float = SPLIT_RAT
     # Tom val-uppsättning (enda gruppen): låt val peka på train så att
     # ultralytics kan starta, men notera det i manifestet.
     _write_image_list(out_dir / "val.txt", images_dir, val_images or train_images)
-    write_data_yaml(out_dir / "data.yaml", dataset["classes"], "train.txt", "val.txt")
+    write_data_yaml(
+        out_dir / "data.yaml",
+        dataset["classes"],
+        "train.txt",
+        "val.txt",
+        include_path=False,
+    )
     atomic_write_json(out_dir / METADATA_NAME, store.metadata_document())
     write_manifest(
         out_dir,

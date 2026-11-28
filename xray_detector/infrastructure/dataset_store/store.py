@@ -159,12 +159,16 @@ class DatasetStore:
     def _free_image_name(self, image_id: int) -> tuple[int, str]:
         """Ett ledigt (id, filnamn), så en importerad bild inte skrivs över (TASK-184).
 
-        En import kan ha lagt en fil som heter img_000042.png på ett annat id,
-        och då får nästa bild ett annat id i stället för att skriva över filen.
+        En import kan ha lagt en fil som heter img_000042.png eller img_000042.jpg
+        (med labels/img_000042.txt) på ett annat id, och då får nästa bild ett
+        annat id i stället för att skriva över bild- eller etikettfilen.
         """
         while True:
             name = f"img_{image_id:06d}.png"
-            if not (self.images_dir / name).exists():
+            if (
+                not (self.images_dir / name).exists()
+                and not self._label_path(name).exists()
+            ):
                 return image_id, name
             image_id += 1
 

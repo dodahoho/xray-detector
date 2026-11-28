@@ -127,7 +127,9 @@ class AnnotationView(QWidget):
         self.panels = PanelSplit()
         self.canvases: list[AnnotationCanvas] = [AnnotationCanvas("Bild 1"), AnnotationCanvas("Bild 2")]
         for canvas in self.canvases:
-            canvas.selection_changed.connect(self._on_selection_changed)
+            canvas.selection_changed.connect(
+                lambda item, canvas=canvas: self._on_selection_changed(item, canvas)
+            )
             canvas.changed.connect(self._update_save_button)
             canvas.class_label_clicked.connect(
                 lambda item, canvas=canvas: self._on_class_label_clicked(canvas, item)
@@ -313,15 +315,29 @@ class AnnotationView(QWidget):
         for canvas in self.canvases:
             canvas.set_class_name(class_name)
 
-    def _on_selection_changed(self, item) -> None:
+    def _on_selection_changed(
+        self, item, source_canvas: AnnotationCanvas | None = None
+    ) -> None:
         """Visar den valda rutans klass i väljaren utan att ändra något (TASK-183).
 
         Signalerna är blockerade: annars slår currentTextChanged igenom på
         _on_class_changed, som skriver över klassen på den andra canvasens
-        markerade ruta och smutsar ned vyn vid ett rent klick.
+        markerade ruta och smutsar ned vyn vid ett rent klick. Samtidigt rensas
+        markeringen på syskon-canvasen och canvasarnas förvalda ritklass
+        synkas med väljaren.
         """
         if item is None:
             return
+        if source_canvas is None:
+            source_canvas = next(
+                (canvas for canvas in self.canvases if canvas.selected is item),
+                None,
+            )
+        if source_canvas is not None:
+            for other in self.canvases:
+                if other is not source_canvas and other.selected is not None:
+                    other.selected = None
+                    other.update()
         index = self.class_combo.findText(item.class_name)
         self.class_combo.blockSignals(True)
         if index >= 0:
@@ -329,6 +345,8 @@ class AnnotationView(QWidget):
         else:
             self.class_combo.setEditText(item.class_name)
         self.class_combo.blockSignals(False)
+        for canvas in self.canvases:
+            canvas.class_name = item.class_name
 
     def _on_class_label_clicked(self, canvas: AnnotationCanvas, item) -> None:
         """Byter objektklass via klassnamnet i bilden (TASK-71)."""
@@ -342,7 +360,7 @@ class AnnotationView(QWidget):
         if not accepted or not name or name == item.class_name:
             return
         canvas.set_item_class(item, name)
-        self._on_selection_changed(item)
+        self._on_selection_changed(item, canvas)
 
     def is_dirty(self) -> bool:
         return any(canvas.dirty for canvas in self.canvases)

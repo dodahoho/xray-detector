@@ -1,6 +1,6 @@
 # Träningsupplösningens betydelse för RF-DETR large
 
-**Uppgift:** TASK-179 · **Basmodell:** RF-DETR large · **Upplösningar:** 1280, 800, 704, 640 · **Epoker:** 100 · **Batch:** 4
+**Uppgift:** TASK-192 · **Basmodell:** RF-DETR large · **Upplösningar:** 1280, 800, 704, 640 · **Epoker:** 100 · **Batch:** 4
 
 Rapporten mäter hur mycket detektionsprestandan skiljer sig när samma dataset tränas med olika upplösning. Appens bilder är 1280x720 pixlar, RF-DETR large är publicerad med upplösning 704, och träningsvyn föreslår bildernas egen upplösning när användaren inte väljer något. Fyra upplösningar tränas därför från samma basmodell med samma inställningar, och varje modell mäts mot samma fasta utvärderingsdel av datasetet och mot samma oannoterade röntgenbilder.
 
@@ -31,7 +31,7 @@ Träningsdelen exporteras med appens `export_rfdetr`, som delar den i train, val
 | Upplösning | Varför den är med |
 |---|---|
 | 1280 | Bildernas egen upplösning, alltså det träningsvyn föreslår |
-| 800 | Mellanläge, samma som TASK-178 använde |
+| 800 | Mellanläge, samma som TASK-191 använde |
 | 704 | RF-DETR large:s publicerade upplösning |
 | 640 | Appens standard för bildstorlek |
 

@@ -1,6 +1,5 @@
 from pathlib import Path
 
-import cv2
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
@@ -24,6 +23,7 @@ from xray_detector.domain.config import AppConfig
 from xray_detector.domain.dataset import capture_group
 from xray_detector.domain.detection import Detection
 from xray_detector.infrastructure.dataset_store.export import export_coco, export_yolo
+from xray_detector.infrastructure.dataset_store.image_io import read_image
 from xray_detector.infrastructure.dataset_store.import_dataset import (
     MODE_REPLACE,
     import_yolo,
@@ -898,7 +898,7 @@ class DatasetView(QWidget):
             entry = next(
                 img for img in self._dataset["images"] if img["id"] == member.image_id
             )
-            frame = cv2.imread(str(self.dataset_store.images_dir / entry["file_name"]))
+            frame = read_image(self.dataset_store.images_dir / entry["file_name"])
             if frame is None:
                 continue
             detections = []

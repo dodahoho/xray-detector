@@ -265,7 +265,12 @@ def test_import_keeps_labels_when_two_images_share_a_stem(tmp_path):
 
 
 def test_the_yolo_export_lists_relative_image_paths(tmp_path):
-    """train.txt och val.txt ska vara flyttbara, alltså relativa (TASK-184)."""
+    """train.txt och val.txt ska vara flyttbara och läsbara av ultralytics (TASK-184)."""
+    import shutil
+
+    from ultralytics.data.base import BaseDataset
+    from ultralytics.data.utils import check_det_dataset, img2label_paths
+
     store = DatasetStore(tmp_path / "app")
     add_pairs(store, 3)
 
@@ -275,7 +280,21 @@ def test_the_yolo_export_lists_relative_image_paths(tmp_path):
         lines = (data_yaml.parent / name).read_text(encoding="utf-8").splitlines()
         assert lines
         assert all(not Path(line).is_absolute() for line in lines), name
-        assert all(line.startswith("images/") for line in lines), name
+        assert all(line.startswith("./images/") for line in lines), name
+
+    # Flyttad export ska fortfarande lösas rätt av ultralytics (både bilder och labels)
+    moved = tmp_path / "moved_yolo"
+    shutil.move(str(data_yaml.parent), str(moved))
+    data = check_det_dataset(str(moved / "data.yaml"))
+    ds = BaseDataset.__new__(BaseDataset)
+    ds.fraction = 1.0
+    ds.prefix = ""
+    ds.data = data
+    img_files = ds.get_img_files(data["train"])
+    assert img_files
+    assert all(Path(p).is_file() for p in img_files)
+    label_files = img2label_paths(img_files)
+    assert all(Path(p).parent.name == "labels" and Path(p).is_file() for p in label_files)
 
 
 def test_data_yaml_quotes_the_path_so_it_always_parses(tmp_path):

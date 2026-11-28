@@ -15,6 +15,8 @@ pytestmark = pytest.mark.slow
 def window(qapp, tmp_path) -> MainWindow:
     config = AppConfig()
     config.data_dir = tmp_path
+    config.models_dir = tmp_path / "models"
+    config.logs_dir = tmp_path / "logs"
     config.ensure_dirs()
     return MainWindow(config)
 

@@ -55,6 +55,8 @@ def write_data_yaml(
     names: list[str],
     train: str = "images",
     val: str = "images",
+    *,
+    include_path: bool = True,
 ) -> None:
     """Skriver data.yaml med klasslistan.
 
@@ -70,19 +72,21 @@ def write_data_yaml(
     path.parent.mkdir(parents=True, exist_ok=True)
     names = [repair_mojibake(str(name)) for name in names]
     # path skärmas som en JSON-sträng, som är giltig YAML: en Windows-sökväg
-    # med kolon och backslash bryter annars dokumentet (TASK-184)
-    atomic_write_text(
-        path,
-        "\n".join(
-            [
-                f"path: {json.dumps(str(path.parent), ensure_ascii=False)}",
-                f"train: {train}",
-                f"val: {val}",
-                f"nc: {len(names)}",
-                f"names: {json.dumps(names, ensure_ascii=False)}",
-            ]
-        ),
+    # med kolon och backslash bryter annars dokumentet (TASK-184). Portabla
+    # exporter utelämnar path helt så ultralytics alltid använder yaml-filens
+    # egen katalog oavsett vilken dator exporten flyttas till.
+    lines = []
+    if include_path:
+        lines.append(f"path: {json.dumps(str(path.parent), ensure_ascii=False)}")
+    lines.extend(
+        [
+            f"train: {train}",
+            f"val: {val}",
+            f"nc: {len(names)}",
+            f"names: {json.dumps(names, ensure_ascii=False)}",
+        ]
     )
+    atomic_write_text(path, "\n".join(lines))
 
 
 def label_name(file_name: str) -> str:

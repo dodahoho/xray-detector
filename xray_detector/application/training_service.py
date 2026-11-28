@@ -136,6 +136,7 @@ class TrainingService(QObject):
 
     worker_created = Signal(object)
     status_changed = Signal(str)
+    export_finished = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -146,7 +147,7 @@ class TrainingService(QObject):
 
     def scheduler(self) -> TrainingScheduler:
         if self._scheduler is None:
-            self._scheduler = TrainingScheduler(self)
+            self._scheduler = TrainingScheduler(self, parent=self)
         return self._scheduler
 
     def is_busy(self) -> bool:
@@ -193,6 +194,7 @@ class TrainingService(QObject):
     def _on_export_finished(self) -> None:
         self._export_task = None
         self._export_cancelled = False
+        self.export_finished.emit()
 
     def create_worker(self, config: TrainConfig) -> TrainingWorker | None:
         """Skapar en worker; None när en annan redan kör (TASK-182)."""

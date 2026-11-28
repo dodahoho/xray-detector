@@ -71,7 +71,7 @@ def _slug(text: str) -> str:
 
 def _unique_key(label: str, taken: set[str]) -> str:
     base = _slug(label)
-    if base.startswith(TRAINED_KEY_PREFIX):
+    if base == TRAINED_KEY_PREFIX.rstrip("-") or base.startswith(TRAINED_KEY_PREFIX):
         # en egen modell får aldrig se ut som en tränad körning: då hade den
         # behandlats som en körning och kunnat radera fel post (TASK-185)
         base = f"model-{base}"
