@@ -1,7 +1,7 @@
 ---
 id: TASK-194
 title: Detektion - Ställ in detektionsytan i inställningarna
-status: In Progress
+status: Done
 assignee:
   - '@vibe'
 created_date: '2026-11-29T14:42:00Z'
@@ -32,20 +32,20 @@ TASK-193 lade ytan i strömpanelens rad med knapparna Yta och Rensa, vilket gör
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Detektionsytan ställs in i detektionsvyns inställningsdialog med top-left (x, y) och storlek (bredd, höjd) i bildens pixlar
-- [ ] #2 En kryssruta ger båda bildkällorna exakt samma yta; utan kryssrutan ställs varje bildkälla in för sig
-- [ ] #3 Knappen Rita i bilden stänger dialogen och sätter panelen i markeringsläge; när rektangeln är ritad öppnas dialogen igen med de nya värdena ifyllda
-- [ ] #4 Ytan kan tas bort från dialogen och då används hela bilden igen
-- [ ] #5 Enhetstester verifierar fälten, kryssrutan, ritflödet och att ytan fortfarande styr detektion och fångst
+- [x] #1 Detektionsytan ställs in i detektionsvyns inställningsdialog med top-left (x, y) och storlek (bredd, höjd) i bildens pixlar
+- [x] #2 En kryssruta ger båda bildkällorna exakt samma yta; utan kryssrutan ställs varje bildkälla in för sig
+- [x] #3 Knappen Rita i bilden stänger dialogen och sätter panelen i markeringsläge; när rektangeln är ritad öppnas dialogen igen med de nya värdena ifyllda
+- [x] #4 Ytan kan tas bort från dialogen och då används hela bilden igen
+- [x] #5 Enhetstester verifierar fälten, kryssrutan, ritflödet och att ytan fortfarande styr detektion och fångst
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Task description completed
-- [ ] #2 Code reviewed for quality, simplicity, and maintainability
-- [ ] #3 All tests pass
-- [ ] #4 Documentation updated
-- [ ] #5 Code committed
+- [x] #1 Task description completed
+- [x] #2 Code reviewed for quality, simplicity, and maintainability
+- [x] #3 All tests pass
+- [x] #4 Documentation updated
+- [x] #5 Code committed
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -63,3 +63,9 @@ TASK-193 lade ytan i strömpanelens rad med knapparna Yta och Rensa, vilket gör
 <!-- SECTION:NOTES:BEGIN -->
 Detektionsytan ligger nu i RegionSection i detektionsvyns inställningar: X, Y, Bredd och Höjd i bildens pixlar, en kryssruta för samma yta i båda panelerna och knapparna Rita i bilden/Rensa yta. Rita i bilden stänger dialogen via before_open i settings_button, sätter panelen i markeringsläge och vyn öppnar dialogen igen när region_selected har gett en yta. Knapparna Yta och Rensa är borta ur strömpanelens rad. Den delade ytan kopieras mellan panelerna i DetectionView._on_region_changed och flaggan sparas i detection/region_shared. Verifierat med tests/test_detection_region.py (33 tester), hela sviten 1199 passed, 1 skipped, ruff check, samt en manuell körning av hela ritflödet som gav dialogen tillbaka med (16, 12, 16, 12).
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Detektionsytan ställs nu in i detektionsvyns inställningar: X, Y, bredd och höjd i bildens pixlar, med en kryssruta för samma yta i båda bildkällorna. Rita i bilden stänger dialogen, sätter panelen i markeringsläge och öppnar dialogen igen med den ritade rektangeln ifylld; Rensa yta tar bort ytan. Knapparna Yta och Rensa är borta ur strömpanelens rad. Fälten klipps mot bildens storlek, och vid delad yta kopieras värdet till båda panelerna. Verifierat med 33 tester i tests/test_detection_region.py, hela sviten 1199 passed, 1 skipped, ruff check, och en manuell körning av hela ritflödet som gav dialogen tillbaka med (16, 12, 16, 12). Kvarvarande risk: dialogen blir cirka 290 px högre och kan behöva rulla på en liten skärm.
+<!-- SECTION:FINAL_SUMMARY:END -->
