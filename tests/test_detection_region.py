@@ -1,10 +1,11 @@
-"""Detektion och fångst i en markerad del av bildytan (TASK-193)."""
+"""Detektion och fångst i en markerad del av bildytan (TASK-193, TASK-194)."""
 
 import time
 
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRect, Qt
 from PySide6.QtGui import QMouseEvent
+from shiboken6 import isValid
 
 from tests.conftest import synthetic_frame
 from xray_detector.domain.capture import MIN_REGION_SIZE, Region, StreamFrame
@@ -13,8 +14,15 @@ from xray_detector.infrastructure.detectors.base import BaseDetector
 from xray_detector.infrastructure.video.camera_service import CameraService, StreamWorker
 from xray_detector.infrastructure.video.source import FileSource
 from xray_detector.ui.detection_view import DetectionView
+from xray_detector.ui.settings_dialog import RegionSection, SettingsDialog
 from xray_detector.ui.stream_panel import StreamPanel
-from xray_detector.ui.video_settings import clear_region, load_region, save_region
+from xray_detector.ui.video_settings import (
+    clear_region,
+    load_region,
+    load_region_shared,
+    save_region,
+    save_region_shared,
+)
 
 
 def wait_for(qapp, predicate, timeout_ms=8000, step_ms=25):
@@ -152,16 +160,13 @@ def test_region_is_saved_and_restored_per_panel(qapp, settings):
 
     assert load_region(settings, "left") == Region(10, 12, 30, 20)
     assert load_region(settings, "right") is None
-    assert panel.clear_region_button.isEnabled()
 
     restored = StreamPanel("left", [], settings)
     assert restored.region == Region(10, 12, 30, 20)
-    assert restored.clear_region_button.isEnabled()
 
     restored.clear_region()
     assert restored.region is None
     assert load_region(settings, "left") is None
-    assert not restored.clear_region_button.isEnabled()
 
 
 def test_region_roundtrip_in_settings(settings):
@@ -183,16 +188,14 @@ def test_drag_in_the_image_marks_the_region(qapp, settings):
     qapp.processEvents()
     assert panel.display.image_rect() == QRect(0, 0, 256, 192)
 
-    panel.region_button.setChecked(True)
+    panel.start_region_selection()
     assert panel.display.is_selecting()
     # bilden är 64x48 i 256x192: skalan är 4, så rutan blir 16x12 bildpixlar
     _drag(panel.display, 64, 48, 128, 96)
     qapp.processEvents()
 
     assert panel.region == Region(16, 12, 16, 12)
-    assert not panel.region_button.isChecked()
     assert not panel.display.is_selecting()
-    assert panel.clear_region_button.isEnabled()
 
 
 def test_a_click_does_not_mark_a_region(qapp, settings):
@@ -205,7 +208,7 @@ def test_a_click_does_not_mark_a_region(qapp, settings):
     )
     qapp.processEvents()
 
-    panel.region_button.setChecked(True)
+    panel.start_region_selection()
     _drag(panel.display, 64, 48, 64, 48)
 
     assert panel.region is None
@@ -341,3 +344,200 @@ def test_new_stream_gets_the_panel_region(qapp, config, settings, monkeypatch, t
     view._on_source_requested("left", "file", tmp_path / "saknas.mp4")
 
     assert calls == [("left", Region(4, 4, 20, 20))]
+
+
+def _section(qapp, regions=None, frame_sizes=None, shared=False):
+    calls = {"region": [], "shared": [], "pick": []}
+    section = RegionSection(
+        regions or {"left": None, "right": None},
+        frame_sizes or {"left": (64, 48), "right": (64, 48)},
+        shared,
+        lambda source_id, region: calls["region"].append((source_id, region)),
+        lambda shared: calls["shared"].append(shared),
+        lambda source_id: calls["pick"].append(source_id) or True,
+    )
+    return section, calls
+
+
+def _region_values(section, source_id):
+    fields = section.fields[source_id]
+    return tuple(fields[name].value() for name in ("x", "y", "width", "height"))
+
+
+def test_region_section_shows_the_whole_frame_when_no_region_is_set(qapp):
+    section, _calls = _section(qapp)
+
+    assert _region_values(section, "left") == (0, 0, 64, 48)
+    assert section.pick_buttons["left"].isEnabled()
+    assert not section.clear_buttons["left"].isEnabled()
+
+
+def test_region_section_shows_the_saved_region(qapp):
+    section, _calls = _section(
+        qapp, regions={"left": Region(4, 6, 20, 10), "right": Region(1, 2, 3, 4)}
+    )
+
+    assert _region_values(section, "left") == (4, 6, 20, 10)
+    assert _region_values(section, "right") == (1, 2, 3, 4)
+    assert section.clear_buttons["right"].isEnabled()
+
+
+def test_region_field_change_applies_the_region(qapp):
+    section, calls = _section(qapp)
+
+    section.fields["left"]["x"].setValue(8)
+    section.fields["left"]["y"].setValue(6)
+    section.fields["left"]["width"].setValue(20)
+    section.fields["left"]["height"].setValue(10)
+
+    assert calls["region"][-1] == ("left", Region(8, 6, 20, 10))
+
+
+def test_region_fields_are_clipped_to_the_frame(qapp):
+    section, calls = _section(qapp)
+
+    section.fields["left"]["x"].setValue(60)
+    section.fields["left"]["width"].setValue(64)
+
+    assert calls["region"][-1] == ("left", Region(60, 0, 4, 48))
+    assert section.fields["left"]["width"].value() == 4
+
+
+def test_region_section_shared_uses_one_row(qapp):
+    section, _calls = _section(
+        qapp,
+        regions={"left": Region(4, 6, 20, 10), "right": Region(1, 2, 3, 4)},
+        shared=True,
+    )
+
+    assert section.groups["left"].isVisibleTo(section)
+    assert not section.groups["right"].isVisibleTo(section)
+    assert section.titles["left"].text() == "<b>Båda bilderna</b>"
+    assert _region_values(section, "left") == (4, 6, 20, 10)
+
+
+def test_shared_checkbox_is_reported(qapp):
+    section, calls = _section(qapp)
+
+    section.shared_box.setChecked(True)
+
+    assert calls["shared"] == [True]
+    assert not section.groups["right"].isVisibleTo(section)
+
+
+def test_region_section_reports_the_pick(qapp):
+    section, calls = _section(qapp)
+    section.pick_buttons["left"].click()
+
+    assert calls["pick"] == ["left"]
+
+
+def test_region_section_clear_button_removes_the_region(qapp):
+    section, calls = _section(
+        qapp, regions={"left": Region(4, 6, 20, 10), "right": None}
+    )
+
+    section.clear_buttons["left"].click()
+
+    assert calls["region"] == [("left", None)]
+    assert _region_values(section, "left") == (0, 0, 64, 48)
+    assert not section.clear_buttons["left"].isEnabled()
+
+
+def test_pick_region_opens_the_dialog_again_when_drawn(qapp, config, settings, monkeypatch):
+    view = DetectionView(config, settings)
+    view.left.display.setFixedSize(256, 192)
+    view.left.show_frame(
+        StreamFrame("left", synthetic_frame(width=64, height=48), [], "kamera")
+    )
+    qapp.processEvents()
+    reopened = []
+    monkeypatch.setattr(view.settings_button, "click", lambda: reopened.append(True))
+    messages = []
+    view.error_occurred.connect(messages.append)
+
+    assert view._pick_region("left")
+    assert view.left.is_selecting_region()
+    assert messages == ["Dra i bilden för att markera detektionsytan"]
+
+    _drag(view.left.display, 64, 48, 128, 96)
+    qapp.processEvents()
+
+    assert view.left.region == Region(16, 12, 16, 12)
+    assert not view.left.is_selecting_region()
+    assert view._pending_pick is None
+    assert reopened == [True]
+
+
+def test_shared_region_applies_to_both_panels(qapp, config, settings):
+    view = DetectionView(config, settings)
+
+    view._set_region_shared(True)
+    view.left.set_region(Region(4, 4, 20, 20))
+
+    assert view.right.region == Region(4, 4, 20, 20)
+    assert load_region(settings, "right") == Region(4, 4, 20, 20)
+    assert load_region_shared(settings) is True
+
+
+def test_unshared_regions_stay_separate(qapp, config, settings):
+    view = DetectionView(config, settings)
+
+    view._set_region_shared(False)
+    view.left.set_region(Region(4, 4, 20, 20))
+    view.right.set_region(Region(1, 1, 10, 10))
+
+    assert view.left.region == Region(4, 4, 20, 20)
+    assert view.right.region == Region(1, 1, 10, 10)
+    assert load_region_shared(settings) is False
+
+
+def test_shared_region_roundtrip(settings):
+    assert load_region_shared(settings) is False
+    save_region_shared(settings, True)
+    assert load_region_shared(settings) is True
+
+
+def test_region_section_without_a_frame_disables_the_fields(qapp):
+    section, _calls = _section(qapp, frame_sizes={"left": None, "right": None})
+
+    assert not section.fields["left"]["x"].isEnabled()
+    assert not section.pick_buttons["left"].isEnabled()
+    assert section.hints["left"].text() == "Ingen bildkälla vald"
+
+
+def test_pick_button_closes_the_dialog(qapp):
+    calls = []
+    section = RegionSection(
+        {"left": None, "right": None},
+        {"left": (64, 48), "right": None},
+        False,
+        lambda source_id, region: None,
+        lambda shared: None,
+        lambda source_id: calls.append(source_id) or True,
+    )
+    dialog = SettingsDialog("Test", [section])
+    dialog.show()
+    qapp.processEvents()
+
+    section.pick_buttons["left"].click()
+    qapp.processEvents()
+
+    assert calls == ["left"]
+    # WA_DeleteOnClose river dialogen när den stängs
+    assert not isValid(dialog)
+
+
+def test_opening_settings_cancels_a_pending_pick(qapp, config, settings):
+    view = DetectionView(config, settings)
+    view.left.show_frame(
+        StreamFrame("left", synthetic_frame(width=64, height=48), [], "kamera")
+    )
+
+    assert view._pick_region("left")
+    assert view.left.is_selecting_region()
+
+    view._cancel_region_pick()
+
+    assert not view.left.is_selecting_region()
+    assert view._pending_pick is None

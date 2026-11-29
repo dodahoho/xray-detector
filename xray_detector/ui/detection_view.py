@@ -35,6 +35,7 @@ from xray_detector.ui.settings_dialog import (
     NO_CLASSES,
     BadgeSection,
     ClassFilterSection,
+    RegionSection,
     SettingsDialog,
     settings_button,
 )
@@ -42,6 +43,7 @@ from xray_detector.ui.shortcuts import bind_shortcut, mnemonic, with_hint
 from xray_detector.ui.stream_panel import ResourceMeter, StreamPanel
 from xray_detector.ui.style import button
 from xray_detector.ui.theme_toggle import ThemeToggle
+from xray_detector.ui.video_settings import load_region_shared, save_region_shared
 
 DETECTION_TURN_OFF = mnemonic("Detektion av", "O")
 DETECTION_TURN_ON = mnemonic("Detektion på", "O")
@@ -118,6 +120,11 @@ class DetectionView(QWidget):
         self._models_ready = False
         self._device_checked = False
         self._model_started: float | None = None
+        # ytan som detektionen körs i uttrycks i pixlar och kan vara gemensam
+        # för båda panelerna (TASK-193, TASK-194)
+        self._region_shared = load_region_shared(settings)
+        # panelen som väntar på en ritad yta, så dialogen kan öppnas igen
+        self._pending_pick: str | None = None
         # modellnyckel -> modellens klassnamn, så klassfiltret kan listas även
         # när detektorn är pausad (TASK-53)
         self._model_classes: dict[str, list[str]] = {}
@@ -180,7 +187,10 @@ class DetectionView(QWidget):
         self.detection_button.toggled.connect(self._on_detection_toggled)
         bar.addWidget(self.detection_button)
         self.settings_button = settings_button(
-            self, "Inställningar – Detektion", self._settings_sections
+            self,
+            "Inställningar – Detektion",
+            self._settings_sections,
+            before_open=self._cancel_region_pick,
         )
         bar.addWidget(self.settings_button)
         self.theme_toggle = ThemeToggle(settings)
@@ -206,6 +216,9 @@ class DetectionView(QWidget):
             panel.source_requested.connect(self._on_source_requested)
             panel.region_changed.connect(self._on_region_changed)
             self.panels.add_panel(panel, panel.maximize_button)
+        # en delad yta ska vara densamma i båda panelerna redan vid start
+        if self._region_shared:
+            self._apply_shared_region()
         layout.addWidget(self.panels, 1)
         self.resource_timer = QTimer(self)
         self.resource_timer.setInterval(1000)
@@ -302,11 +315,13 @@ class DetectionView(QWidget):
             self.settings.setValue(f"detection/source_{panel.source_id}_value", value)
 
     def _settings_sections(self) -> list:
-        """Detektionsvyns egna inställningar: klassfiltret och klassmärket.
+        """Detektionsvyns egna inställningar: klassfiltret, märket och ytan.
 
         Klassfiltret följer vald modell (TASK-53) och märkets fördröjningar
         styr hur snabbt en klass visas och döljs i videofönstren (TASK-84).
         Trögheten i märkenas platsbyten ställs in på samma ställe (TASK-86).
+        Ytan som detektionen och fångsten begränsas till ställs in i pixlar
+        (TASK-194).
         """
         return [
             ClassFilterSection(
@@ -315,6 +330,17 @@ class DetectionView(QWidget):
                 self._on_class_filter_changed,
             ),
             BadgeSection(self.settings, self._on_badge_delays_changed),
+            RegionSection(
+                {panel.source_id: panel.region for panel in (self.left, self.right)},
+                {
+                    panel.source_id: panel.frame_size()
+                    for panel in (self.left, self.right)
+                },
+                self._region_shared,
+                self._set_panel_region,
+                self._set_region_shared,
+                self._pick_region,
+            ),
         ]
 
     def _detach_model_section(self) -> None:
@@ -432,6 +458,10 @@ class DetectionView(QWidget):
         """Panelen som hör till strömmens id."""
         return self.left if source_id == "left" else self.right
 
+    def _other_panel(self, source_id: str) -> StreamPanel:
+        """Panelen som inte hör till strömmens id."""
+        return self.right if source_id == "left" else self.left
+
     def _on_source_requested(
         self, source_id: str, kind: str, value: object, mode: VideoMode | None = None
     ) -> None:
@@ -452,8 +482,55 @@ class DetectionView(QWidget):
             worker.set_detector(self._active_detector())
 
     def _on_region_changed(self, source_id: str, region: Region | None) -> None:
-        """Den valda ytan slår igenom i strömmen direkt (TASK-193)."""
+        """Den valda ytan slår igenom i strömmen och i den andra panelen.
+
+        En delad yta kopieras till den andra panelen (TASK-193, TASK-194).
+        """
         self.camera_service.set_region(source_id, region)
+        if self._region_shared:
+            other = self._other_panel(source_id)
+            if other.region != region:
+                other.set_region(region)
+        if region is not None and self._pending_pick == source_id:
+            self._pending_pick = None
+            self._panel(source_id).stop_region_selection()
+            # dialogen öppnas först när musens släpp har hanterats klart
+            QTimer.singleShot(0, self.settings_button.click)
+
+    def _set_panel_region(self, source_id: str, region: Region | None) -> None:
+        """Sätter ytan från dialogen; den delade ytan slår igenom på båda."""
+        self._panel(source_id).set_region(region)
+
+    def _set_region_shared(self, shared: bool) -> None:
+        """Kryssrutan i dialogen: samma yta för båda panelerna (TASK-194)."""
+        self._region_shared = shared
+        save_region_shared(self.settings, shared)
+        if shared:
+            self._apply_shared_region()
+
+    def _apply_shared_region(self) -> None:
+        """Ger båda panelerna samma yta, den som redan finns (TASK-194)."""
+        region = self.left.region if self.left.region is not None else self.right.region
+        for panel in (self.left, self.right):
+            if panel.region != region:
+                panel.set_region(region)
+
+    def _pick_region(self, source_id: str) -> bool:
+        """Sätter panelen i markeringsläge; False när den saknar bild (TASK-194)."""
+        panel = self._panel(source_id)
+        if panel.frame_size() is None:
+            return False
+        self._pending_pick = source_id
+        panel.start_region_selection()
+        self.error_occurred.emit("Dra i bilden för att markera detektionsytan")
+        return True
+
+    def _cancel_region_pick(self) -> None:
+        """Avbryter en pågående markering när dialogen öppnas igen (TASK-194)."""
+        if self._pending_pick is None:
+            return
+        self._panel(self._pending_pick).stop_region_selection()
+        self._pending_pick = None
 
     def _start_file_sources(self, source_id: str, path: object) -> None:
         """Startar videofilerna från början samtidigt (TASK-171).
@@ -462,7 +539,7 @@ class DetectionView(QWidget):
         panelens fil startas om med samma starttid när en fil väljs. Bara
         filkällor påverkas: en UVC-kamera i den andra panelen rörs inte.
         """
-        other = self.right if source_id == "left" else self.left
+        other = self._other_panel(source_id)
         other_kind, other_value = other.current_source()
         start_at = time.perf_counter() + FILE_SYNC_LEAD_SECONDS
         self._start_source(source_id, build_source("file", path, None, start_at))
@@ -480,6 +557,8 @@ class DetectionView(QWidget):
 
     def _on_source_lost(self, source_id: str) -> None:
         self._panel(source_id).show_source_lost()
+        if self._pending_pick == source_id:
+            self._pending_pick = None
 
     def _on_error(self, source_id: str, message: str) -> None:
         self.error_occurred.emit(f"Detektorfel ({source_id}): {message}")
@@ -631,6 +710,8 @@ class DetectionView(QWidget):
         videofil och detektionen i strömmen stängs av (TASK-6, TASK-74).
         """
         self._paused = True
+        # en markering som väntar kan inte slutföras när bilden försvinner
+        self._pending_pick = None
         self.camera_service.set_detector(None)
         self.camera_service.stop_all()
         self.detector = None

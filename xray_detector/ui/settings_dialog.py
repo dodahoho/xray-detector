@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from xray_detector.domain.capture import Region
 from xray_detector.domain.training import (
     NIGHT_END_DEFAULT,
     NIGHT_END_KEY,
@@ -56,6 +57,17 @@ TRAIN_RATIO_DEFAULT = 80
 AUGMENTATION_KEY = "training/augmentation"
 CLASS_COLUMNS = 5
 CLASS_LIST_MAX_HEIGHT = 420
+REGION_LABELS = {"left": "Vänster bild", "right": "Höger bild"}
+REGION_FIELDS = (
+    ("x", "X (px)"),
+    ("y", "Y (px)"),
+    ("width", "Bredd (px)"),
+    ("height", "Höjd (px)"),
+)
+REGION_FIELD_MAX = 16384
+SHARED_REGION_LABEL = "Samma yta för båda bildkällorna"
+S_RECORD_REGION = "Rita i bilden"
+S_CLEAR_REGION = "Rensa yta"
 
 
 def sort_order(settings) -> str:
@@ -366,6 +378,220 @@ class BadgeSection(FormCard):
         self.on_changed()
 
 
+class RegionSection(FormCard):
+    """Detektionsytan per bildkälla, i bildens pixlar (TASK-194).
+
+    Fälten anger ytans övre vänstra hörn och storlek. Kryssrutan ger båda
+    bildkällorna exakt samma värden; utan den ställs varje bildkälla in för
+    sig. Rita i bilden stänger dialogen och sätter panelen i markeringsläge,
+    och vyn öppnar dialogen igen när rektangeln är ritad, så fälten visar den
+    ritade ytan. Ändringar sparas direkt, som klassmärket.
+    """
+
+    def __init__(
+        self,
+        regions: dict,
+        frame_sizes: dict,
+        shared: bool,
+        on_region,
+        on_shared,
+        on_pick,
+        parent=None,
+    ) -> None:
+        super().__init__("Detektionsyta", parent)
+        self.regions = dict(regions)
+        self.frame_sizes = dict(frame_sizes)
+        self.shared = shared
+        self.on_region = on_region
+        self.on_shared = on_shared
+        self.on_pick = on_pick
+        self.fields: dict[str, dict[str, QSpinBox]] = {}
+        self.groups: dict[str, QWidget] = {}
+        self.titles: dict[str, QLabel] = {}
+        self.pick_buttons: dict[str, QPushButton] = {}
+        self.clear_buttons: dict[str, QPushButton] = {}
+        self.hints: dict[str, QLabel] = {}
+        # kryssrutan ligger överst, så den gäller båda raderna nedanför
+        self.shared_box = QCheckBox(SHARED_REGION_LABEL)
+        self.shared_box.setChecked(shared)
+        self.shared_box.toggled.connect(self._on_shared_toggled)
+        self.form.addRow(self.shared_box)
+        for source_id in ("left", "right"):
+            self._add_group(source_id)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Fyller fälten och anpassar raderna efter kryssrutan."""
+        for source_id in ("left", "right"):
+            visible = not self.shared or source_id == "left"
+            self.groups[source_id].setVisible(visible)
+            if not visible:
+                continue
+            size = self._frame_size(source_id)
+            region = self._shown_region(source_id)
+            title = "Båda bilderna" if self.shared else REGION_LABELS[source_id]
+            self.titles[source_id].setText(f"<b>{title}</b>")
+            for name, field in self.fields[source_id].items():
+                if region is None:
+                    value = 0 if name in ("x", "y") else 1
+                else:
+                    value = getattr(region, name)
+                field.blockSignals(True)
+                field.setValue(value)
+                field.setEnabled(size is not None)
+                field.blockSignals(False)
+            self._set_hint(source_id, size)
+            self.pick_buttons[source_id].setEnabled(self._pick_target(source_id) is not None)
+            self.clear_buttons[source_id].setEnabled(
+                self._stored_region(source_id) is not None
+            )
+
+    def _add_group(self, source_id: str) -> None:
+        """Etikett, fyra fält och knapparna för en bildkälla."""
+        group = QWidget()
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(0, 0, 0, 0)
+        title = QLabel()
+        title.setTextFormat(Qt.TextFormat.RichText)
+        layout.addWidget(title)
+        grid = QGridLayout()
+        fields: dict[str, QSpinBox] = {}
+        for column, (name, label) in enumerate(REGION_FIELDS):
+            grid.addWidget(QLabel(label), 0, column)
+            field = QSpinBox()
+            field.setRange(1 if name in ("width", "height") else 0, REGION_FIELD_MAX)
+            field.setSuffix(" px")
+            # värdet ska gälla när fältet är klart, inte för varje tecken
+            field.setKeyboardTracking(False)
+            field.valueChanged.connect(
+                lambda _value, sid=source_id: self._on_value_changed(sid)
+            )
+            grid.addWidget(field, 1, column)
+            fields[name] = field
+        layout.addLayout(grid)
+        row = QHBoxLayout()
+        pick = button(S_RECORD_REGION)
+        pick.clicked.connect(lambda: self._on_pick(source_id))
+        clear = button(S_CLEAR_REGION)
+        clear.clicked.connect(lambda: self._on_clear(source_id))
+        hint = QLabel()
+        hint.setStyleSheet(f"color: {MUTED_TEXT};")
+        row.addWidget(pick)
+        row.addWidget(clear)
+        row.addWidget(hint, 1)
+        layout.addLayout(row)
+        self.form.addRow(group)
+        self.fields[source_id] = fields
+        self.groups[source_id] = group
+        self.titles[source_id] = title
+        self.pick_buttons[source_id] = pick
+        self.clear_buttons[source_id] = clear
+        self.hints[source_id] = hint
+
+    def _stored_region(self, source_id: str) -> Region | None:
+        """Den sparade ytan; vid delad yta den som finns."""
+        if not self.shared:
+            return self.regions.get(source_id)
+        region = self.regions.get("left")
+        return region if region is not None else self.regions.get("right")
+
+    def _shown_region(self, source_id: str) -> Region | None:
+        """Ytan fälten visar: den sparade ytan, annars hela bilden."""
+        region = self._stored_region(source_id)
+        if region is not None:
+            return region
+        size = self._frame_size(source_id)
+        if size is None:
+            return None
+        return Region(0, 0, *size)
+
+    def _frame_size(self, source_id: str) -> tuple[int, int] | None:
+        """Bildens storlek; vid delad yta den panel som har en bild."""
+        if not self.shared:
+            return self.frame_sizes.get(source_id)
+        return self.frame_sizes.get("left") or self.frame_sizes.get("right")
+
+    def _pick_target(self, source_id: str) -> str | None:
+        """Panelen knappen ritar i; None när panelen saknar bild."""
+        if not self.shared:
+            return source_id if self.frame_sizes.get(source_id) else None
+        if self.frame_sizes.get("left"):
+            return "left"
+        if self.frame_sizes.get("right"):
+            return "right"
+        return None
+
+    def _region_from_fields(self, source_id: str) -> Region:
+        """Fälten som en yta, klippt så den alltid ryms i bilden."""
+        fields = self.fields[source_id]
+        x = fields["x"].value()
+        y = fields["y"].value()
+        width = fields["width"].value()
+        height = fields["height"].value()
+        size = self._frame_size(source_id)
+        if size is not None:
+            frame_width, frame_height = size
+            x = min(x, frame_width - 1)
+            y = min(y, frame_height - 1)
+            width = min(width, frame_width - x)
+            height = min(height, frame_height - y)
+        return Region(x, y, width, height)
+
+    def _show_fields(self, source_id: str, region: Region) -> None:
+        """Skriver tillbaka de klippta värdena, så fälten och ytan stämmer."""
+        for name, field in self.fields[source_id].items():
+            value = getattr(region, name)
+            if field.value() == value:
+                continue
+            field.blockSignals(True)
+            field.setValue(value)
+            field.blockSignals(False)
+
+    def _set_hint(self, source_id: str, size: tuple[int, int] | None) -> None:
+        if size is None:
+            self.hints[source_id].setText("Ingen bildkälla vald")
+        else:
+            self.hints[source_id].setText(f"Bilden är {size[0]}×{size[1]} px")
+
+    def _on_value_changed(self, source_id: str) -> None:
+        target = self._pick_target(source_id) or source_id
+        region = self._region_from_fields(source_id)
+        self._show_fields(source_id, region)
+        if self.shared:
+            self.regions["left"] = region
+            self.regions["right"] = region
+        else:
+            self.regions[target] = region
+        self.on_region(target, region)
+
+    def _on_shared_toggled(self, shared: bool) -> None:
+        self.shared = shared
+        self.on_shared(shared)
+        self.refresh()
+
+    def _on_clear(self, source_id: str) -> None:
+        target = self._pick_target(source_id) or source_id
+        if self.shared:
+            self.regions["left"] = None
+            self.regions["right"] = None
+        else:
+            self.regions[target] = None
+        self.on_region(target, None)
+        self.refresh()
+
+    def _on_pick(self, source_id: str) -> None:
+        """Stänger dialogen och låter panelen ta emot den ritade ytan."""
+        target = self._pick_target(source_id)
+        if target is None:
+            return
+        if self.on_pick(target):
+            # bilden måste synas när ytan ritas, så dialogen stängs; vyn
+            # öppnar den igen när rektangeln är ritad
+            dialog = self.window()
+            if isinstance(dialog, QDialog):
+                dialog.reject()
+
+
 class ClassFilterSection(QGroupBox):
     """Klasserna som vald modell ska detektera (TASK-53).
 
@@ -505,11 +731,14 @@ def gear_icon(size: int = 16) -> QIcon:
     return QIcon(pixmap)
 
 
-def settings_button(parent: QWidget, title: str, sections=None) -> QPushButton:
+def settings_button(
+    parent: QWidget, title: str, sections=None, before_open=None
+) -> QPushButton:
     """Knapp som öppnar vyens inställningar (Alt+I, TASK-54).
 
     En vy utan egna inställningar får en avstängd knapp på samma plats, så
-    placeringen är densamma oavsett vilken flik som är öppen.
+    placeringen är densamma oavsett vilken flik som är öppen. before_open
+    körs innan dialogen öppnas, så vyn kan avbryta det som dialogen ersätter.
     """
     widget = button(mnemonic("Inställningar", "I"), parent=parent)
     widget.setIcon(gear_icon())
@@ -517,7 +746,11 @@ def settings_button(parent: QWidget, title: str, sections=None) -> QPushButton:
         widget.setEnabled(False)
         widget.setToolTip("Vyn har inga egna inställningar")
         return widget
-    widget.clicked.connect(
-        lambda: SettingsDialog(title, sections(), parent.window()).exec()
-    )
+
+    def open_dialog() -> None:
+        if before_open is not None:
+            before_open()
+        SettingsDialog(title, sections(), parent.window()).exec()
+
+    widget.clicked.connect(open_dialog)
     return widget

@@ -79,10 +79,6 @@ MIN_DRAG_PIXELS = 8
 #: Ytan utanför markeringen dämpas, så den valda ytan syns (TASK-193).
 REGION_DIM = QColor(0, 0, 0, 110)
 REGION_BORDER = 2
-S_REGION = "Yta"
-S_CLEAR_REGION = "Rensa"
-S_REGION_TOOLTIP = "Markera en rektangulär yta att detektera och fånga i: dra i bilden"
-S_CLEAR_REGION_TOOLTIP = "Ta bort den markerade ytan"
 
 
 class VideoDisplay(QLabel):
@@ -329,17 +325,6 @@ class StreamPanel(QFrame):
         self.maximize_button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
         self.maximize_button.setAccessibleName("Maximera bilden")
         top.addWidget(self.maximize_button)
-        # ytan som detektionen och fångsten begränsas till (TASK-193)
-        self.region_button = button(S_REGION)
-        self.region_button.setCheckable(True)
-        self.region_button.setToolTip(S_REGION_TOOLTIP)
-        self.region_button.toggled.connect(self._on_region_toggled)
-        top.addWidget(self.region_button)
-        self.clear_region_button = button(S_CLEAR_REGION)
-        self.clear_region_button.setToolTip(S_CLEAR_REGION_TOOLTIP)
-        self.clear_region_button.setEnabled(self.region is not None)
-        self.clear_region_button.clicked.connect(self.clear_region)
-        top.addWidget(self.clear_region_button)
         self.fps_label = QLabel()
         self.fps_label.setFont(QFont("", 12, QFont.Weight.Bold))
         self.source_combo = QComboBox()
@@ -548,20 +533,30 @@ class StreamPanel(QFrame):
             else:
                 save_region(self.settings, self.source_id, region)
         self.display.set_region(region)
-        self.clear_region_button.setEnabled(region is not None)
         self.region_changed.emit(self.source_id, region)
 
     def clear_region(self) -> None:
         """Tillbaka till hela bildytan (TASK-193)."""
         self.set_region(None)
 
-    def _on_region_toggled(self, enabled: bool) -> None:
-        """Markeringsläget följer knappen, så ett drag i bilden tar en yta."""
-        self.display.set_selection_mode(enabled)
+    def start_region_selection(self) -> None:
+        """Sätter bilden i markeringsläge; ett drag ger en ny yta (TASK-194)."""
+        self.display.set_selection_mode(True)
+
+    def stop_region_selection(self) -> None:
+        """Lämnar markeringsläget utan att ändra ytan (TASK-194)."""
+        self.display.set_selection_mode(False)
+
+    def is_selecting_region(self) -> bool:
+        return self.display.is_selecting()
+
+    def frame_size(self) -> tuple[int, int] | None:
+        """Senaste bildens bredd och höjd, eller None när ingen bild visats."""
+        return self._frame_size
 
     def _on_region_selected(self, region: Region) -> None:
-        """En markerad yta stänger av markeringsläget (TASK-193)."""
-        self.region_button.setChecked(False)
+        """En ritad yta lämnar markeringsläget och sparas (TASK-193)."""
+        self.display.set_selection_mode(False)
         self.set_region(region)
 
     def _apply_frame_size(self, frame: np.ndarray) -> None:
@@ -617,9 +612,9 @@ class StreamPanel(QFrame):
         self.lost_widget.hide()
         self.fps_label.clear()
         self.latest = None
-        # ingen bild att markera en yta i (TASK-193)
-        self.region_button.setChecked(False)
-        self.region_button.setEnabled(False)
+        # ingen bild att markera en yta i (TASK-193, TASK-194)
+        self._frame_size = None
+        self.stop_region_selection()
 
     def _show_no_source(self) -> None:
         self._show_message(NO_SOURCE)
@@ -644,9 +639,9 @@ class StreamPanel(QFrame):
         self._lost_attempts += 1
         self.display.hide()
         self.lost_widget.show()
-        # ingen bild att markera en yta i (TASK-193)
-        self.region_button.setChecked(False)
-        self.region_button.setEnabled(False)
+        # ingen bild att markera en yta i (TASK-193, TASK-194)
+        self._frame_size = None
+        self.stop_region_selection()
         if self._lost_attempts <= MAX_AUTO_RETRIES:
             self.lost_label.setText(S_CONNECTING.format(self._lost_attempts, MAX_AUTO_RETRIES + 1))
             self.retry_button.hide()
@@ -681,7 +676,6 @@ class StreamPanel(QFrame):
             self.reset_connection_state()
         self.latest = stream_frame
         self._apply_frame_size(stream_frame.frame)
-        self.region_button.setEnabled(True)
         self.fps_label.setText(f"{stream_frame.fps:.1f} fps" if stream_frame.fps else "")
         image = self._to_qimage(stream_frame.frame)
         painter = QPainter(image)

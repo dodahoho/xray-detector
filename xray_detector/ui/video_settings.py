@@ -2,13 +2,15 @@
 
 Nycklarna ligger under detection/mode_<source_id>_* och
 detection/region_<source_id>_*, så varje strömpanel minns sitt eget val på
-samma sätt som detection/source_<id>_kind.
+samma sätt som detection/source_<id>_kind. Flaggan i detection/region_shared
+säger om båda panelerna använder exakt samma yta (TASK-194).
 """
 
 from xray_detector.domain.capture import Region, VideoMode
 
 MODE_PREFIX = "detection/mode"
 REGION_PREFIX = "detection/region"
+REGION_SHARED_KEY = "detection/region_shared"
 
 
 def _key(prefix: str, source_id: str, field: str) -> str:
@@ -60,3 +62,12 @@ def clear_region(settings, source_id: str) -> None:
     """Tillbaka till hela bildytan."""
     for field in ("x", "y", "width", "height"):
         settings.remove(_key(REGION_PREFIX, source_id, field))
+
+
+def load_region_shared(settings) -> bool:
+    """Om båda panelerna använder exakt samma detektionsyta (TASK-194)."""
+    return bool(settings.value(REGION_SHARED_KEY, False, type=bool))
+
+
+def save_region_shared(settings, shared: bool) -> None:
+    settings.setValue(REGION_SHARED_KEY, shared)
