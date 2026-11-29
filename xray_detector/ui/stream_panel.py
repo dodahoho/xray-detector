@@ -10,7 +10,8 @@ kopplar den till en PanelSplit, så panelen går att använda utan den.
 
 Bildytan kan markeras som en rektangel (TASK-193). Detektionen körs bara i
 ytan och ett bildpar fångas bara ur den; VideoDisplay ritar markeringen och
-räknar om den mellan skärmpixlar och bildens pixlar.
+räknar om den mellan skärmpixlar och bildens pixlar. En yta som redan finns
+går att flytta och storleksändra direkt i bilden (TASK-195).
 """
 
 from dataclasses import replace
@@ -30,7 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from xray_detector.domain.capture import Region, StreamFrame, VideoMode
+from xray_detector.domain.capture import MIN_REGION_SIZE, Region, StreamFrame, VideoMode
 from xray_detector.domain.detection import Detection
 from xray_detector.infrastructure.video.devices import list_device_modes
 from xray_detector.ui.badge import (
@@ -43,6 +44,7 @@ from xray_detector.ui.colors import (
     ERROR_COLOR,
     MUTED_TEXT,
     SELECTED_BORDER,
+    TEXT_DARK,
     class_color,
 )
 from xray_detector.ui.image_utils import bgr_to_qimage
@@ -79,6 +81,15 @@ MIN_DRAG_PIXELS = 8
 #: Ytan utanför markeringen dämpas, så den valda ytan syns (TASK-193).
 REGION_DIM = QColor(0, 0, 0, 110)
 REGION_BORDER = 2
+#: Handtagen i ytans hörn och kanter, i skärmpixlar (TASK-195). De ritas med
+#: samma storlek som i annoteringsvyn, så en yta känns igen och går att greppa.
+HANDLE_SIZE = 8
+HANDLE_TOLERANCE = 8
+#: Vad ett drag i bilden gör (TASK-193, TASK-195).
+MODE_IDLE = "idle"
+MODE_DRAW = "draw"
+MODE_MOVE = "move"
+MODE_RESIZE = "resize"
 
 
 class VideoDisplay(QLabel):
@@ -88,6 +99,11 @@ class VideoDisplay(QLabel):
     markeringen räknas om mellan skärmpixlar och bildens pixlar här. Ett drag
     med musen ger en ny yta i bildens koordinater, och ytan ritas som en ram
     med bilden utanför dämpad.
+
+    En yta som redan finns går att flytta med ett drag inuti den och att
+    storleksändra med handtagen i hörn och kanter (TASK-195), som en
+    annoteringsruta i annoteringsvyn. I markeringsläget ritar ett drag i
+    stället en helt ny yta, så Rita i bilden alltid ger en ny rektangel.
     """
 
     region_selected = Signal(object)
@@ -98,9 +114,16 @@ class VideoDisplay(QLabel):
         self._image_rect = QRect()
         self._frame_size: tuple[int, int] | None = None
         self._region: Region | None = None
+        #: ytan som ett pågående drag ger; ritas i stället för den sparade
+        self._preview: Region | None = None
         self._selecting = False
+        self._mode = MODE_IDLE
+        self._handle = ""
         self._drag_start: QPoint | None = None
         self._drag_rect: QRect | None = None
+        self._move_offset = QPoint()
+        # pekaren visar redan innan ett drag vad det skulle göra (TASK-195)
+        self.setMouseTracking(True)
 
     def set_image_rect(self, rect: QRect) -> None:
         """Den skalade bildens plats i widgeten."""
@@ -115,13 +138,17 @@ class VideoDisplay(QLabel):
 
     def set_region(self, region: Region | None) -> None:
         self._region = region
+        self._preview = None
         self.update()
 
     def set_selection_mode(self, enabled: bool) -> None:
         """Sant: ett drag i bilden markerar en ny yta."""
         self._selecting = enabled
+        self._mode = MODE_IDLE
+        self._handle = ""
         self._drag_start = None
         self._drag_rect = None
+        self._preview = None
         self.setCursor(
             Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor
         )
@@ -131,34 +158,58 @@ class VideoDisplay(QLabel):
         return self._selecting
 
     def mousePressEvent(self, event) -> None:
-        if not self._selecting or event.button() != Qt.MouseButton.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
         point = event.position().toPoint()
-        if not self._image_rect.contains(point):
+        if self._selecting:
+            if not self._image_rect.contains(point):
+                return
+            self._mode = MODE_DRAW
+            self._drag_start = point
+            self._drag_rect = QRect(point, point)
+            self.update()
             return
-        self._drag_start = point
-        self._drag_rect = QRect(point, point)
-        self.update()
+        if self._adjustable():
+            self._start_adjust(point)
+            return
+        super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event) -> None:
-        if self._drag_start is None:
-            super().mouseMoveEvent(event)
+        point = event.position().toPoint()
+        if self._mode == MODE_DRAW:
+            self._drag_rect = QRect(self._drag_start, point).normalized()
+            self.update()
             return
-        self._drag_rect = QRect(self._drag_start, event.position().toPoint()).normalized()
-        self.update()
+        if self._mode in (MODE_MOVE, MODE_RESIZE) and self._adjustable():
+            self._preview = self._adjusted_region(self._to_image(point))
+            self.update()
+            return
+        self.setCursor(self._hover_cursor(point))
+        super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        if self._drag_start is None:
-            super().mouseReleaseEvent(event)
+        point = event.position().toPoint()
+        mode, self._mode = self._mode, MODE_IDLE
+        self._handle = ""
+        if mode == MODE_DRAW:
+            rect = QRect(self._drag_start, point).normalized()
+            self._drag_start = None
+            self._drag_rect = None
+            self.update()
+            region = self._region_from(rect)
+            if region is not None:
+                self.region_selected.emit(region)
             return
-        rect = QRect(self._drag_start, event.position().toPoint()).normalized()
-        self._drag_start = None
-        self._drag_rect = None
-        self.update()
-        region = self._region_from(rect)
-        if region is not None:
-            self.region_selected.emit(region)
+        if mode in (MODE_MOVE, MODE_RESIZE):
+            region, self._preview = self._preview, None
+            self.setCursor(self._hover_cursor(point))
+            self.update()
+            # ett tryck utan rörelse lämnar ytan orörd och sparar inget
+            if region is not None and region != self._region:
+                self.region_selected.emit(region)
+            return
+        super().mouseReleaseEvent(event)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
@@ -167,17 +218,138 @@ class VideoDisplay(QLabel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        if self._region is not None and self._frame_size is not None:
-            rect = self._display_rect(self._region)
+        region = self._preview if self._preview is not None else self._region
+        if region is not None and self._frame_size is not None:
+            rect = self._display_rect(region)
             self._dim_outside(painter, rect)
             painter.setPen(QPen(QColor(SELECTED_BORDER), REGION_BORDER))
             painter.drawRect(rect)
+            # i markeringsläget ritar ett drag en ny yta, så handtagen som
+            # hör till den gamla ytan visas inte (TASK-195)
+            if not self._selecting:
+                self._draw_handles(painter, rect)
         if self._drag_rect is not None:
             painter.setPen(
                 QPen(QColor(SELECTED_BORDER), REGION_BORDER, Qt.PenStyle.DashLine)
             )
             painter.drawRect(self._drag_rect)
         painter.end()
+
+    def _adjustable(self) -> bool:
+        """Sant när ytan går att flytta och storleksändra i den visade bilden."""
+        return (
+            self._region is not None
+            and self._frame_size is not None
+            and not self._image_rect.isEmpty()
+        )
+
+    def _start_adjust(self, point: QPoint) -> None:
+        """Ett tryck på ett handtag ändrar storlek, ett tryck i ytan flyttar den."""
+        handle = self._hit_handle(point)
+        if handle:
+            self._mode = MODE_RESIZE
+            self._handle = handle
+            self.setCursor(self._hover_cursor(point))
+            return
+        if not self._display_rect(self._region).contains(point):
+            return
+        self._mode = MODE_MOVE
+        # pekarens plats inuti ytan, så ytan följer musen utan att hoppa
+        self._move_offset = self._to_image(point) - QPoint(
+            self._region.x, self._region.y
+        )
+        self.setCursor(Qt.CursorShape.ClosedHandCursor)
+
+    def _adjusted_region(self, point: QPoint) -> Region:
+        """Ytan under ett pågående drag, flyttad eller storleksändrad (TASK-195)."""
+        region = self._region
+        width, height = self._frame_size
+        if self._mode == MODE_MOVE:
+            x = max(0, min(point.x() - self._move_offset.x(), width - region.width))
+            y = max(0, min(point.y() - self._move_offset.y(), height - region.height))
+            return Region(x, y, region.width, region.height)
+        left, top = region.x, region.y
+        right = region.x + region.width
+        bottom = region.y + region.height
+        if "left" in self._handle:
+            left = max(0, min(point.x(), right - MIN_REGION_SIZE))
+        if "right" in self._handle:
+            right = min(width, max(point.x(), left + MIN_REGION_SIZE))
+        if "top" in self._handle:
+            top = max(0, min(point.y(), bottom - MIN_REGION_SIZE))
+        if "bottom" in self._handle:
+            bottom = min(height, max(point.y(), top + MIN_REGION_SIZE))
+        return Region(left, top, right - left, bottom - top)
+
+    def _hover_cursor(self, point: QPoint) -> Qt.CursorShape:
+        """Pekaren för det ett drag på platsen skulle göra (TASK-195)."""
+        if self._selecting:
+            return Qt.CursorShape.CrossCursor
+        if not self._adjustable():
+            return Qt.CursorShape.ArrowCursor
+        handle = self._hit_handle(point)
+        if handle in {"top_left", "bottom_right"}:
+            return Qt.CursorShape.SizeFDiagCursor
+        if handle in {"top_right", "bottom_left"}:
+            return Qt.CursorShape.SizeBDiagCursor
+        if handle in {"left", "right"}:
+            return Qt.CursorShape.SizeHorCursor
+        if handle in {"top", "bottom"}:
+            return Qt.CursorShape.SizeVerCursor
+        if self._display_rect(self._region).contains(point):
+            return Qt.CursorShape.SizeAllCursor
+        return Qt.CursorShape.ArrowCursor
+
+    def _hit_handle(self, point: QPoint) -> str:
+        """Handtaget under pekaren; en liten tolerans gör dem lätta att träffa."""
+        if not self._adjustable():
+            return ""
+        rect = self._display_rect(self._region)
+        tolerance = self._handle_tolerance(rect)
+        for name, center in self._handle_points(rect).items():
+            if (
+                abs(point.x() - center.x()) <= tolerance
+                and abs(point.y() - center.y()) <= tolerance
+            ):
+                return name
+        return ""
+
+    @staticmethod
+    def _handle_tolerance(rect: QRect) -> int:
+        """Toleransen kring ett handtag, mindre ju mindre ytan är (TASK-195).
+
+        En yta som är liten på skärmen ritas med åtta handtag som annars
+        täcker hela ytan, och då går den inte att flytta. Toleransen krymper
+        därför med ytan, så mitten alltid är fri att dra i.
+        """
+        return max(1, min(HANDLE_TOLERANCE, min(rect.width(), rect.height()) // 4))
+
+    @staticmethod
+    def _handle_points(rect: QRect) -> dict[str, QPoint]:
+        """Handtagens mittpunkter i widgeten, som i annoteringsvyn (TASK-195)."""
+        left, top, right, bottom = rect.left(), rect.top(), rect.right(), rect.bottom()
+        middle_x, middle_y = (left + right) // 2, (top + bottom) // 2
+        return {
+            "top_left": QPoint(left, top),
+            "top": QPoint(middle_x, top),
+            "top_right": QPoint(right, top),
+            "right": QPoint(right, middle_y),
+            "bottom_right": QPoint(right, bottom),
+            "bottom": QPoint(middle_x, bottom),
+            "bottom_left": QPoint(left, bottom),
+            "left": QPoint(left, middle_y),
+        }
+
+    def _draw_handles(self, painter: QPainter, rect: QRect) -> None:
+        """Handtagen i ytans hörn och kanter, fyllda så de syns mot bilden."""
+        painter.setPen(QPen(QColor(TEXT_DARK), 1))
+        painter.setBrush(QColor(SELECTED_BORDER))
+        half = HANDLE_SIZE // 2
+        for center in self._handle_points(rect).values():
+            painter.drawRect(
+                QRect(center.x() - half, center.y() - half, HANDLE_SIZE, HANDLE_SIZE)
+            )
+        painter.setBrush(Qt.BrushStyle.NoBrush)
 
     def _dim_outside(self, painter: QPainter, rect: QRect) -> None:
         """Dämpar bilden utanför ytan, så den valda ytan syns."""
@@ -188,16 +360,29 @@ class VideoDisplay(QLabel):
         painter.fillPath(outside.subtracted(inside), REGION_DIM)
 
     def _display_rect(self, region: Region) -> QRect:
-        """Ytan i widgetens koordinater."""
+        """Ytan i widgetens koordinater.
+
+        En yta som blir mindre än en skärmpixel ritas ändå en pixel stor, så
+        den syns och går att greppa i en panel som visar hela bilden (TASK-195).
+        """
         width, height = self._frame_size
         scale_x = self._image_rect.width() / width
         scale_y = self._image_rect.height() / height
         return QRect(
             self._image_rect.x() + round(region.x * scale_x),
             self._image_rect.y() + round(region.y * scale_y),
-            round(region.width * scale_x),
-            round(region.height * scale_y),
+            max(1, round(region.width * scale_x)),
+            max(1, round(region.height * scale_y)),
         )
+
+    def _to_image(self, point: QPoint) -> QPoint:
+        """Skärmpunkten i bildens pixlar, klippt mot bilden (TASK-195)."""
+        width, height = self._frame_size
+        x = round((point.x() - self._image_rect.x()) * width / self._image_rect.width())
+        y = round(
+            (point.y() - self._image_rect.y()) * height / self._image_rect.height()
+        )
+        return QPoint(max(0, min(x, width)), max(0, min(y, height)))
 
     def _region_from(self, rect: QRect) -> Region | None:
         """Skärmrektangeln som en yta i bildens pixlar."""
@@ -555,8 +740,13 @@ class StreamPanel(QFrame):
         return self._frame_size
 
     def _on_region_selected(self, region: Region) -> None:
-        """En ritad yta lämnar markeringsläget och sparas (TASK-193)."""
-        self.display.set_selection_mode(False)
+        """En ritad, flyttad eller storleksändrad yta sparas (TASK-193, TASK-195).
+
+        Bara ett drag i markeringsläget lämnar läget; en yta som justerats
+        direkt i bilden lämnar det redan.
+        """
+        if self.display.is_selecting():
+            self.display.set_selection_mode(False)
         self.set_region(region)
 
     def _apply_frame_size(self, frame: np.ndarray) -> None:

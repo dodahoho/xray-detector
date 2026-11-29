@@ -385,7 +385,8 @@ class RegionSection(FormCard):
     bildkällorna exakt samma värden; utan den ställs varje bildkälla in för
     sig. Rita i bilden stänger dialogen och sätter panelen i markeringsläge,
     och vyn öppnar dialogen igen när rektangeln är ritad, så fälten visar den
-    ritade ytan. Ändringar sparas direkt, som klassmärket.
+    ritade ytan. En yta som redan finns går också att flytta och storleksändra
+    direkt i bilden (TASK-195). Ändringar sparas direkt, som klassmärket.
     """
 
     def __init__(
@@ -471,6 +472,10 @@ class RegionSection(FormCard):
         layout.addLayout(grid)
         row = QHBoxLayout()
         pick = button(S_RECORD_REGION)
+        pick.setToolTip(
+            "Dra en ny rektangel i bilden; en yta som redan finns flyttas med "
+            "ett drag inuti den och storleksändras med handtagen"
+        )
         pick.clicked.connect(lambda: self._on_pick(source_id))
         clear = button(S_CLEAR_REGION)
         clear.clicked.connect(lambda: self._on_clear(source_id))

@@ -1,4 +1,4 @@
-"""Detektion och fångst i en markerad del av bildytan (TASK-193, TASK-194)."""
+"""Detektion och fångst i en markerad del av bildytan (TASK-193, TASK-194, TASK-195)."""
 
 import time
 
@@ -68,6 +68,12 @@ def _drag(display, x1, y1, x2, y2) -> None:
         )
     )
     display.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, x2, y2))
+
+
+def _hover(display, x, y) -> None:
+    display.mouseMoveEvent(
+        _mouse(QEvent.Type.MouseMove, x, y, button=Qt.MouseButton.NoButton)
+    )
 
 
 class RecordingDetector(BaseDetector):
@@ -344,6 +350,260 @@ def test_new_stream_gets_the_panel_region(qapp, config, settings, monkeypatch, t
     view._on_source_requested("left", "file", tmp_path / "saknas.mp4")
 
     assert calls == [("left", Region(4, 4, 20, 20))]
+
+
+def _panel_with_region(qapp, settings, region, fill=120):
+    """En panel som visar en 64x48-bild i 256x192, med ytan redan satt."""
+    panel = StreamPanel("left", [], settings)
+    panel.display.setFixedSize(256, 192)
+    panel.show()
+    qapp.processEvents()
+    frame = synthetic_frame(fill=fill, width=64, height=48)
+    panel.show_frame(StreamFrame("left", frame, [], "kamera"))
+    qapp.processEvents()
+    panel.set_region(region)
+    qapp.processEvents()
+    return panel
+
+
+def test_drag_inside_the_region_moves_it(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    # bilden är 64x48 i 256x192, så skalan är 4: draget blir 8x6 bildpixlar
+    _drag(panel.display, 96, 72, 128, 96)
+    qapp.processEvents()
+
+    assert panel.region == Region(24, 18, 16, 12)
+    assert load_region(settings, "left") == Region(24, 18, 16, 12)
+
+
+def test_drag_on_an_edge_handle_resizes_the_region(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    # ytans högra kant ligger på 127 i widgeten; 160 blir bildpixel 40
+    _drag(panel.display, 127, 71, 160, 71)
+
+    assert panel.region == Region(16, 12, 24, 12)
+
+
+def test_drag_on_a_corner_handle_resizes_both_sides(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    _drag(panel.display, 127, 95, 160, 128)
+
+    assert panel.region == Region(16, 12, 24, 20)
+
+
+def test_top_left_handle_keeps_the_opposite_corner(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    _drag(panel.display, 64, 48, 100, 60)
+
+    assert panel.region == Region(25, 15, 7, 9)
+
+
+def test_a_handle_drag_cannot_make_the_region_too_small(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    _drag(panel.display, 127, 95, 0, 0)
+
+    assert panel.region == Region(16, 12, MIN_REGION_SIZE, MIN_REGION_SIZE)
+
+
+def test_the_region_stays_inside_the_image(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    _drag(panel.display, 96, 72, 2000, 2000)
+    assert panel.region == Region(48, 36, 16, 12)
+
+    _drag(panel.display, 208, 156, 0, 0)
+    assert panel.region == Region(0, 0, 16, 12)
+
+
+def test_a_region_covering_the_whole_image_stays(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(0, 0, 64, 48))
+    changes = []
+    panel.region_changed.connect(lambda source_id, region: changes.append(region))
+
+    _drag(panel.display, 128, 96, 150, 110)
+
+    assert panel.region == Region(0, 0, 64, 48)
+    assert changes == []
+
+
+def test_a_press_without_a_drag_saves_nothing(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+    changes = []
+    panel.region_changed.connect(lambda source_id, region: changes.append(region))
+
+    panel.display.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, 96, 72))
+    panel.display.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, 96, 72))
+    qapp.processEvents()
+
+    assert changes == []
+    assert panel.region == Region(16, 12, 16, 12)
+
+
+def test_the_region_follows_the_pointer_during_the_drag(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12), fill=200)
+    display = panel.display
+
+    def color(x, y):
+        image = display.grab().toImage()
+        ratio = image.devicePixelRatio()
+        return image.pixelColor(int(x * ratio), int(y * ratio)).getRgb()[:3]
+
+    # före draget är 70,55 inne i ytan och alltså orörd
+    assert color(70, 55)[0] == 200
+    display.mousePressEvent(_mouse(QEvent.Type.MouseButtonPress, 96, 72))
+    display.mouseMoveEvent(
+        _mouse(
+            QEvent.Type.MouseMove,
+            128,
+            96,
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+        )
+    )
+
+    # förhandsvisningen ligger 8x6 bildpixlar längre ned och åt höger
+    assert color(70, 55)[0] < 200
+    assert color(110, 80)[0] == 200
+
+    display.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, 128, 96))
+    assert panel.region == Region(24, 18, 16, 12)
+
+
+def test_the_pointer_shows_what_a_drag_does(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+    display = panel.display
+
+    _hover(display, 96, 72)
+    assert display.cursor().shape() == Qt.CursorShape.SizeAllCursor
+    _hover(display, 127, 95)
+    assert display.cursor().shape() == Qt.CursorShape.SizeFDiagCursor
+    _hover(display, 64, 48)
+    assert display.cursor().shape() == Qt.CursorShape.SizeFDiagCursor
+    _hover(display, 127, 71)
+    assert display.cursor().shape() == Qt.CursorShape.SizeHorCursor
+    _hover(display, 95, 95)
+    assert display.cursor().shape() == Qt.CursorShape.SizeVerCursor
+    _hover(display, 10, 10)
+    assert display.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_the_pointer_draws_in_selection_mode(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    panel.start_region_selection()
+    _hover(panel.display, 96, 72)
+    assert panel.display.cursor().shape() == Qt.CursorShape.CrossCursor
+
+
+def test_selection_mode_draws_a_new_region_over_the_old_one(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(0, 0, 64, 48))
+
+    panel.start_region_selection()
+    _drag(panel.display, 64, 48, 128, 96)
+    qapp.processEvents()
+
+    # ett drag hade flyttat hela bildens yta, men markeringsläget ritar nytt
+    assert panel.region == Region(16, 12, 16, 12)
+    assert not panel.display.is_selecting()
+
+
+def test_the_region_draws_handles_in_the_corners_and_edges(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+    image = panel.display.grab().toImage()
+    ratio = image.devicePixelRatio()
+
+    def color(x, y):
+        return image.pixelColor(int(x * ratio), int(y * ratio)).getRgb()[:3]
+
+    handle = (77, 163, 255)  # SELECTED_BORDER
+    assert color(64, 48) == handle
+    assert color(95, 48) == handle
+    assert color(127, 95) == handle
+    # mitten av ytan är bild, inte handtag
+    assert color(95, 71) != handle
+
+
+def test_the_handles_are_hidden_in_selection_mode(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+    handle = (77, 163, 255)  # SELECTED_BORDER
+
+    def color():
+        image = panel.display.grab().toImage()
+        ratio = image.devicePixelRatio()
+        # inne i handtaget på överkanten, ovanför ramen och innanför ramen
+        return image.pixelColor(int(95 * ratio), int(45 * ratio)).getRgb()[:3]
+
+    assert color() == handle
+    panel.start_region_selection()
+    assert color() != handle
+
+
+def test_a_small_region_can_be_moved(qapp, settings):
+    # minsta ytan är 4x4 bildpixlar, alltså 16x16 px i widgeten: handtagen
+    # får inte täcka mitten, för då går ytan inte att flytta (TASK-195)
+    panel = _panel_with_region(qapp, settings, Region(16, 12, MIN_REGION_SIZE, MIN_REGION_SIZE))
+
+    _drag(panel.display, 72, 56, 88, 72)
+
+    assert panel.region == Region(20, 16, MIN_REGION_SIZE, MIN_REGION_SIZE)
+
+
+def test_a_region_smaller_than_a_screen_pixel_is_still_drawn(qapp, settings):
+    panel = StreamPanel("left", [], settings)
+    panel.display.setFixedSize(8, 6)
+    panel.show_frame(
+        StreamFrame("left", synthetic_frame(width=64, height=48), [], "kamera")
+    )
+    qapp.processEvents()
+    panel.set_region(Region(16, 16, MIN_REGION_SIZE, MIN_REGION_SIZE))
+
+    # 4 bildpixlar i skala 1/8 blir en halv pixel: ramen ritas ändå en pixel
+    assert panel.display._display_rect(panel.region) == QRect(2, 2, 1, 1)
+
+
+def test_a_panel_without_a_picture_cannot_adjust_the_region(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+
+    panel.show_paused()
+    qapp.processEvents()
+    # utan bild finns ingen yta att greppa, inte ens i widgetens hörn
+    _drag(panel.display, 4, 4, 128, 96)
+
+    assert panel.region == Region(16, 12, 16, 12)
+
+
+def test_a_moved_region_is_saved_and_reaches_both_panels(qapp, config, settings):
+    view = DetectionView(config, settings)
+    view._set_region_shared(True)
+    view.left.display.setFixedSize(256, 192)
+    view.left.show_frame(
+        StreamFrame("left", synthetic_frame(width=64, height=48), [], "kamera")
+    )
+    qapp.processEvents()
+    view.left.set_region(Region(16, 12, 16, 12))
+    qapp.processEvents()
+    calls = []
+    view.camera_service.set_region = lambda source_id, region: calls.append(
+        (source_id, region)
+    )
+
+    _drag(view.left.display, 96, 72, 128, 96)
+    qapp.processEvents()
+
+    assert view.left.region == Region(24, 18, 16, 12)
+    assert view.right.region == Region(24, 18, 16, 12)
+    assert load_region(settings, "left") == Region(24, 18, 16, 12)
+    assert load_region(settings, "right") == Region(24, 18, 16, 12)
+    # den delade ytan slår igenom i båda strömmarna, den egna först
+    assert calls == [
+        ("left", Region(24, 18, 16, 12)),
+        ("right", Region(24, 18, 16, 12)),
+    ]
 
 
 def _section(qapp, regions=None, frame_sizes=None, shared=False):
