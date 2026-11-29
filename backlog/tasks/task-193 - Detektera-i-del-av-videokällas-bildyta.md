@@ -1,7 +1,7 @@
 ---
 id: TASK-193
 title: Detektera i del av videokällas bildyta
-status: In Progress
+status: Done
 assignee:
   - '@vibe'
 created_date: '2026-11-29T11:05:00Z'
@@ -41,7 +41,7 @@ Lägg till möjligheten att markera en rektangulär del av respektive videokäll
 - [x] #2 Code reviewed for quality, simplicity, and maintainability
 - [x] #3 All tests pass
 - [x] #4 Documentation updated
-- [ ] #5 Code committed
+- [x] #5 Code committed
 <!-- DOD:END -->
 
 ## Implementation Plan
