@@ -97,3 +97,19 @@ def test_frames_are_ignored_while_paused(qapp, tmp_path, created):
     view._on_frame(StreamFrame("left", synthetic_frame(), [], "kamera", sequence=1))
 
     assert view.left.latest is None
+
+
+def test_an_empty_model_list_detaches_the_detector(qapp, tmp_path, created, monkeypatch):
+    """En tom modellista ska lämna strömmen utan detektor i stället för en borttagen (TASK-180)."""
+    view = _view(qapp, tmp_path)
+    view.show()
+    qapp.processEvents()
+    _finish(view, qapp)
+    assert view.detector is not None
+
+    monkeypatch.setattr(model_registry, "available_models", lambda *args: [])
+    view._on_models_changed()
+
+    assert view.model_combo.count() == 0
+    assert view.detector is None
+    assert view._loaded_key is None

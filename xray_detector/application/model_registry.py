@@ -24,6 +24,9 @@ CATALOG_NAME = "models.json"
 CATALOG_VERSION = 1
 #: nyckelprefix för en egentränad modell; träningskörningens manifest äger den
 TRAINED_KEY_PREFIX = "trained-"
+#: bara ordet "trained" får inte heller bli en egen modell: då blir nästa
+#: duplikat "trained-2" och ser ut som en träningskörning (TASK-185)
+TRAINED_KEY = TRAINED_KEY_PREFIX.removesuffix("-")
 # viktfilens ändelse avgör vilken detektor som laddar den
 FAMILY_BY_SUFFIX = {".pt": "yolo", ".pth": "rfdetr"}
 FAMILIES = tuple(FAMILY_BY_SUFFIX.values())
@@ -71,7 +74,7 @@ def _slug(text: str) -> str:
 
 def _unique_key(label: str, taken: set[str]) -> str:
     base = _slug(label)
-    if base == TRAINED_KEY_PREFIX.rstrip("-") or base.startswith(TRAINED_KEY_PREFIX):
+    if base == TRAINED_KEY or base.startswith(TRAINED_KEY_PREFIX):
         # en egen modell får aldrig se ut som en tränad körning: då hade den
         # behandlats som en körning och kunnat radera fel post (TASK-185)
         base = f"model-{base}"

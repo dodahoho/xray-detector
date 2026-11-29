@@ -286,6 +286,8 @@ def test_the_yolo_export_lists_relative_image_paths(tmp_path):
     moved = tmp_path / "moved_yolo"
     shutil.move(str(data_yaml.parent), str(moved))
     data = check_det_dataset(str(moved / "data.yaml"))
+    # BaseDataset kräver prefix, fraction och data; __new__ hoppar över __init__
+    # så testet bara kör get_img_files mot den flyttade exporten
     ds = BaseDataset.__new__(BaseDataset)
     ds.fraction = 1.0
     ds.prefix = ""

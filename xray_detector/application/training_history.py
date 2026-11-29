@@ -5,6 +5,7 @@ Varje träningskörning beskrivs av sitt ``training_manifest.json`` under
 en vald körnings vikter och manifest till en katalog användaren väljer.
 """
 
+import math
 import shutil
 from dataclasses import dataclass
 from datetime import datetime
@@ -234,7 +235,7 @@ def _metrics(value) -> dict[str, float]:
             number = float(raw)
         except (TypeError, ValueError):
             continue
-        if number == number and number not in (float("inf"), float("-inf")):
+        if math.isfinite(number):
             cleaned[str(key)] = number
     return cleaned
 
@@ -250,9 +251,8 @@ def _duration(manifest: dict, started, finished) -> float | None:
     value = manifest.get("duration_seconds")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         number = float(value)
-        if number == number and number not in (float("inf"), float("-inf")):
+        if math.isfinite(number):
             return number
-        return None
     if not started or not finished:
         return None
     try:

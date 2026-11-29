@@ -498,7 +498,7 @@ class TrainingView(QWidget):
         och alla bilder kopierades. Flödet ägs nu av TrainingService, så vyn och
         schemaläggaren inte längre har var sin kopia.
         """
-        if self.training_service.start(config, export) and self.training_service.is_busy():
+        if self.training_service.start(config, export):
             self.abort_button.setEnabled(True)
 
     def _on_export_finished(self) -> None:
@@ -511,16 +511,16 @@ class TrainingView(QWidget):
         self.training_service.wait_for_export(timeout_ms)
 
     def shutdown(self, timeout_ms: int = 10000) -> None:
-        """Stoppar schemaläggaren och aktivitetsfiltret vid avslut (TASK-186).
+        """Stoppar schemaläggaren, exporten och aktivitetsfiltret vid avslut (TASK-186).
 
         Utan det kan ett schemalagt jobb starta efter att fönstret stängts, och
-        det globala eventfiltret lever vidare i QApplication. En pågående export
-        avbryts innan den väntas in så ingen ny träningsprocess startas under
-        stängningen.
+        det globala eventfiltret lever vidare i QApplication. Tjänsten markeras
+        som stängd och en pågående export kastas innan den väntas in, så ingen ny
+        träningsprocess startas under stängningen.
         """
         self.training_service.scheduler().stop()
-        if getattr(self.training_service, "_export_task", None) is not None:
-            self.training_service.cancel()
+        self.training_service.begin_close()
+        self.training_service.cancel()
         QApplication.instance().removeEventFilter(self._activity_filter)
         self.wait_for_export(timeout_ms)
 

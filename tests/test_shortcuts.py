@@ -367,6 +367,12 @@ class _FakeTrainingService:
     def cancel(self) -> None:
         self.calls.append("worker")
 
+    def begin_close(self) -> None:
+        pass
+
+    def abort_close(self) -> None:
+        pass
+
     def is_busy(self) -> bool:
         return False
 

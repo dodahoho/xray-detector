@@ -283,6 +283,10 @@ class MainWindow(QMainWindow):
         )
 
     def closeEvent(self, event) -> None:
+        # markera stängningen innan något väntar in arbetstrådar: de väntningarna
+        # pumpar eventloopen, och då kan en export bli klar och starta träning
+        service = self.training_view.training_service
+        service.begin_close()
         worker = self.training_view.active_worker()
         if worker is not None and worker.is_running():
             answer = QMessageBox.question(
@@ -292,6 +296,7 @@ class MainWindow(QMainWindow):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
+                service.abort_close()
                 event.ignore()
                 return
             worker.cancel()
@@ -300,11 +305,13 @@ class MainWindow(QMainWindow):
         if self.tabs.isTabEnabled(self._annotation_tab) and self.annotation_view.is_dirty():
             choice = self._confirm_unsaved()
             if choice == "cancel":
+                service.abort_close()
                 event.ignore()
                 return
             if choice == "save":
                 # frågan om negativa exempel ställs inte igen: svaret här gäller
                 if not self.annotation_view.save(confirm_empty=False):
+                    service.abort_close()
                     event.ignore()
                     return
             else:

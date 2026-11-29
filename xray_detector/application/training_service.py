@@ -144,6 +144,7 @@ class TrainingService(QObject):
         self._scheduler: TrainingScheduler | None = None
         self._export_task: BackgroundTask | None = None
         self._export_cancelled = False
+        self._closing = False
 
     def scheduler(self) -> TrainingScheduler:
         if self._scheduler is None:
@@ -164,8 +165,11 @@ class TrainingService(QObject):
 
         Flödet låg tidigare i träningsvyn och duplicerades i schemaläggaren.
         Returnerar False när ett jobb redan pågår, så en ny worker aldrig
-        startas ovanpå en som kör.
+        startas ovanpå en som kör, och när fönstret stänger, så schemaläggaren
+        inte hinner starta ett jobb under stängningen.
         """
+        if self._closing:
+            return False
         if self.is_busy():
             self.status_changed.emit("Ett träningsjobb kör redan")
             return False
@@ -186,7 +190,7 @@ class TrainingService(QObject):
         return True
 
     def _on_exported(self, config: TrainConfig, path) -> None:
-        if self._export_cancelled:
+        if self._export_cancelled or self._closing:
             return
         config.dataset_yaml = Path(path)
         self.create_worker(config)
@@ -197,7 +201,9 @@ class TrainingService(QObject):
         self.export_finished.emit()
 
     def create_worker(self, config: TrainConfig) -> TrainingWorker | None:
-        """Skapar en worker; None när en annan redan kör (TASK-182)."""
+        """Skapar en worker; None när en annan redan kör eller fönstret stänger (TASK-182)."""
+        if self._closing:
+            return None
         worker = self.active_worker
         if worker is not None and worker.is_running():
             self.status_changed.emit("Ett träningsjobb kör redan")
@@ -206,8 +212,26 @@ class TrainingService(QObject):
         self.worker_created.emit(self.active_worker)
         return self.active_worker
 
+    def begin_close(self) -> None:
+        """Markerar att fönstret stänger, så ingen ny träning startas (TASK-186).
+
+        Sätts innan stängningen väntar in arbetstrådarna: de väntningarna pumpar
+        eventloopen, och då hinner en pågående export bli klar och starta en
+        träningsprocess som ingen längre väntar in.
+        """
+        self._closing = True
+
+    def abort_close(self) -> None:
+        """Ångrar begin_close när användaren avbryter stängningen."""
+        self._closing = False
+
     def cancel(self) -> None:
-        """Avbryter en pågående export eller träning (TASK-182)."""
+        """Avbryter en pågående träning och kastar en pågående exports resultat (TASK-182).
+
+        Exporten kör i en arbetstråd och går inte att stoppa mitt i, men
+        ``_export_cancelled`` gör att den inte startar någon träning när den
+        blir klar.
+        """
         self._export_cancelled = True
         if self.active_worker is not None:
             self.active_worker.cancel()

@@ -5,11 +5,12 @@ from pathlib import Path
 
 import numpy as np
 import shiboken6
-from PySide6.QtCore import QCoreApplication, QEvent, QPointF, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPointF, QSettings, Qt
 from PySide6.QtGui import QMouseEvent
 
 from xray_detector.application.model_registry import ModelCatalog, is_trained
 from xray_detector.application.training_history import training_runs
+from xray_detector.application.training_service import TrainingService
 from xray_detector.domain.capture import StreamFrame
 from xray_detector.domain.config import AppConfig
 from xray_detector.domain.dataset import AnnotatedImage
@@ -21,6 +22,7 @@ from xray_detector.infrastructure.dataset_store.store import DatasetStore
 from xray_detector.infrastructure.dataset_store.yolo import write_labels
 from xray_detector.infrastructure.detectors.smoothing import DetectionSmoother
 from xray_detector.ui.annotation_canvas import AnnotationCanvas
+from xray_detector.ui.annotation_view import AnnotationView
 from xray_detector.ui.dataset_view import DatasetView
 from xray_detector.ui.detection_view import DetectionView
 from xray_detector.ui.main_window import MainWindow
@@ -41,7 +43,19 @@ def _mouse(kind: QEvent.Type, pos: QPointF) -> QMouseEvent:
     return QMouseEvent(kind, pos, pos, button, buttons, Qt.KeyboardModifier.NoModifier)
 
 
-def test_closing_manage_models_dialog_keeps_model_section_alive(qapp, tmp_path, settings):
+def _capture(class_name: str) -> StreamFrame:
+    """En bild med en detektion i den givna klassen."""
+    return StreamFrame(
+        source_id="left",
+        frame=np.full((40, 60, 3), 120, dtype=np.uint8),
+        detections=[Detection(4, 4, 24, 24, class_name, 0.9)],
+        source_label="test",
+    )
+
+
+def test_closing_manage_models_dialog_keeps_model_section_alive(
+    qapp, tmp_path, settings, monkeypatch
+):
     """WA_DeleteOnClose på SettingsDialog får inte radera DetectionView.model_section."""
     cfg = AppConfig(
         data_dir=tmp_path / "data",
@@ -50,16 +64,25 @@ def test_closing_manage_models_dialog_keeps_model_section_alive(qapp, tmp_path, 
     )
     cfg.ensure_dirs()
     view = DetectionView(cfg, settings)
+    opened: list = []
+
+    def open_and_close(dialog) -> None:
+        dialog.show()
+        opened.append(dialog)
+        # sektionen kopplades loss när förra dialogen stängdes, så den måste
+        # visas igen när dialogen öppnas på nytt
+        assert view.model_section.isVisible(), "modellsektionen syns inte i dialogen"
+        dialog.reject()
+
+    monkeypatch.setattr(SettingsDialog, "exec", open_and_close)
 
     for _ in range(2):
-        dialog = SettingsDialog("Hantera modeller", [view.model_section], view)
-        dialog.finished.connect(view._detach_model_section)
-        dialog.show()
-        dialog.reject()
+        view._on_manage_models()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         assert shiboken6.isValid(view.model_section)
         view.model_section.refresh()
 
+    assert len(opened) == 2
     view.stop()
 
 
@@ -223,6 +246,52 @@ def test_annotation_canvas_resize_stays_within_image_bounds_and_ignores_letterbo
     canvas.mouseMoveEvent(_mouse(QEvent.Type.MouseMove, QPointF(50, 10)))
     canvas.mouseReleaseEvent(_mouse(QEvent.Type.MouseButtonRelease, QPointF(50, 10)))
     assert len(canvas.rects) == before
+
+
+def test_selecting_a_rect_in_one_canvas_clears_the_other(qapp, tmp_path):
+    """Bara en ruta är markerad, och ritklassen följer den valda rutan (TASK-183)."""
+    cfg = AppConfig(
+        data_dir=tmp_path / "data",
+        models_dir=tmp_path / "models",
+        logs_dir=tmp_path / "logs",
+    )
+    cfg.ensure_dirs()
+    settings = QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat)
+    view = AnnotationView(cfg, DatasetStore(cfg.dataset_dir), settings)
+    view.load_captures([_capture("kniv"), _capture("pistol")])
+    left, right = view.canvases
+    left.selected = left.rects[0]
+    right.selected = right.rects[0]
+    right.dirty = False
+
+    view._on_selection_changed(left.rects[0], left)
+
+    assert right.selected is None
+    assert right.rects[0].class_name == "pistol"
+    assert not right.dirty
+    assert view.class_combo.currentText() == "kniv"
+    assert left.class_name == "kniv"
+    assert right.class_name == "kniv"
+
+
+def test_a_cancelled_close_lets_the_export_start_training(qapp, tmp_path):
+    """En avbruten stängning får inte lämna tjänsten i stängt läge."""
+    service = TrainingService()
+    created: list = []
+    service.create_worker = lambda config: created.append(config)
+    config = TrainConfig(
+        dataset_yaml=tmp_path / "data.yaml",
+        weights="yolo26m.pt",
+        output_dir=tmp_path / "out",
+    )
+
+    service.begin_close()
+    service._on_exported(config, tmp_path / "data.yaml")
+    assert created == []
+
+    service.abort_close()
+    service._on_exported(config, tmp_path / "data.yaml")
+    assert created == [config]
 
 
 def test_closing_window_during_export_cancels_instead_of_starting_training(

@@ -115,6 +115,7 @@ class DetectionView(QWidget):
         self._loading_spec = None
         self._loaded_key: str | None = None
         self._startup_loaded = False
+        self._models_ready = False
         self._device_checked = False
         self._model_started: float | None = None
         # modellnyckel -> modellens klassnamn, så klassfiltret kan listas även
@@ -134,6 +135,7 @@ class DetectionView(QWidget):
         self.refresh_models()
         self._select_model(config.default_model)
         self.model_combo.currentIndexChanged.connect(self._on_model_changed)
+        self._models_ready = True
         bar.addWidget(self.model_combo)
         self.manage_models_button = button(mnemonic("Hantera modeller", "H"))
         self.manage_models_button.setToolTip(
@@ -264,7 +266,10 @@ class DetectionView(QWidget):
         )
         self._specs = self.model_combo.specs
         self._select_model(self.model_combo.currentData())
-        if getattr(self, "_initial_model_loaded", False):
+        if self._models_ready:
+            # en borttagen modell lämnar väljaren på en annan post, och då ska
+            # strömmen få en reservmodell i stället för att stå kvar med den
+            # borttagna (TASK-180)
             self._ensure_model_loaded()
 
     def _select_model(self, key: str | None) -> bool:
@@ -338,7 +343,6 @@ class DetectionView(QWidget):
     def _on_models_changed(self) -> None:
         """En ändrad modellista slår igenom i väljaren och i träningsvyn."""
         self.refresh_models()
-        self._ensure_model_loaded()
         self.models_changed.emit()
 
     def _ensure_model_loaded(self) -> None:

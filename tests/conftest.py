@@ -70,9 +70,10 @@ def settings(tmp_path) -> QSettings:
 
 @pytest.fixture
 def config(tmp_path) -> AppConfig:
-    """AppConfig med dataset-, export- och loggkataloger under tmp_path."""
+    """AppConfig med dataset-, export-, modell- och loggkataloger under tmp_path."""
     config = AppConfig()
     config.data_dir = tmp_path
+    config.models_dir = tmp_path / "models"
     config.logs_dir = tmp_path / "logs"
     config.ensure_dirs()
     return config
