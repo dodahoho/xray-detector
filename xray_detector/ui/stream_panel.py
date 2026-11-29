@@ -7,13 +7,18 @@ stapel och värde.
 
 Panelen har också en maximera-knapp (TASK-164). Den gör inget förrän vyn
 kopplar den till en PanelSplit, så panelen går att använda utan den.
+
+Bildytan kan markeras som en rektangel (TASK-193). Detektionen körs bara i
+ytan och ett bildpar fångas bara ur den; VideoDisplay ritar markeringen och
+räknar om den mellan skärmpixlar och bildens pixlar.
 """
 
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QFont, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -25,7 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from xray_detector.domain.capture import StreamFrame, VideoMode
+from xray_detector.domain.capture import Region, StreamFrame, VideoMode
 from xray_detector.domain.detection import Detection
 from xray_detector.infrastructure.video.devices import list_device_modes
 from xray_detector.ui.badge import (
@@ -34,15 +39,23 @@ from xray_detector.ui.badge import (
     badge_swap_frames,
     draw_badges,
 )
-from xray_detector.ui.colors import ERROR_COLOR, MUTED_TEXT, class_color
+from xray_detector.ui.colors import (
+    ERROR_COLOR,
+    MUTED_TEXT,
+    SELECTED_BORDER,
+    class_color,
+)
 from xray_detector.ui.image_utils import bgr_to_qimage
 from xray_detector.ui.shortcuts import mnemonic
 from xray_detector.ui.style import MAXIMIZE_BUTTON_WIDTH, button
 from xray_detector.ui.tool_icons import ICON_SIZE
 from xray_detector.ui.video_file_dialog import remember_video_file, video_file_dir
 from xray_detector.ui.video_settings import (
+    clear_region,
     clear_video_mode,
+    load_region,
     load_video_mode,
+    save_region,
     save_video_mode,
 )
 
@@ -61,6 +74,152 @@ AUTO_MODE = "Auto"
 # punktstorleken är dubbelt så stor som tidigare för att synas (TASK-84)
 LABEL_POINT_SIZE = 20
 LABEL_GAP = 4
+#: Minsta drag i bilden, i skärmpixlar, innan en yta markeras (TASK-193).
+MIN_DRAG_PIXELS = 8
+#: Ytan utanför markeringen dämpas, så den valda ytan syns (TASK-193).
+REGION_DIM = QColor(0, 0, 0, 110)
+REGION_BORDER = 2
+S_REGION = "Yta"
+S_CLEAR_REGION = "Rensa"
+S_REGION_TOOLTIP = "Markera en rektangulär yta att detektera och fånga i: dra i bilden"
+S_CLEAR_REGION_TOOLTIP = "Ta bort den markerade ytan"
+
+
+class VideoDisplay(QLabel):
+    """Bildytan i en strömpanel; markerar ytan detektionen körs i (TASK-193).
+
+    Panelen skickar in bildens storlek och den skalade bildens plats, så
+    markeringen räknas om mellan skärmpixlar och bildens pixlar här. Ett drag
+    med musen ger en ny yta i bildens koordinater, och ytan ritas som en ram
+    med bilden utanför dämpad.
+    """
+
+    region_selected = Signal(object)
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._image_rect = QRect()
+        self._frame_size: tuple[int, int] | None = None
+        self._region: Region | None = None
+        self._selecting = False
+        self._drag_start: QPoint | None = None
+        self._drag_rect: QRect | None = None
+
+    def set_image_rect(self, rect: QRect) -> None:
+        """Den skalade bildens plats i widgeten."""
+        self._image_rect = QRect(rect)
+
+    def image_rect(self) -> QRect:
+        """Den skalade bildens plats i widgeten."""
+        return QRect(self._image_rect)
+
+    def set_frame_size(self, width: int, height: int) -> None:
+        self._frame_size = (width, height)
+
+    def set_region(self, region: Region | None) -> None:
+        self._region = region
+        self.update()
+
+    def set_selection_mode(self, enabled: bool) -> None:
+        """Sant: ett drag i bilden markerar en ny yta."""
+        self._selecting = enabled
+        self._drag_start = None
+        self._drag_rect = None
+        self.setCursor(
+            Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor
+        )
+        self.update()
+
+    def is_selecting(self) -> bool:
+        return self._selecting
+
+    def mousePressEvent(self, event) -> None:
+        if not self._selecting or event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        point = event.position().toPoint()
+        if not self._image_rect.contains(point):
+            return
+        self._drag_start = point
+        self._drag_rect = QRect(point, point)
+        self.update()
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_start is None:
+            super().mouseMoveEvent(event)
+            return
+        self._drag_rect = QRect(self._drag_start, event.position().toPoint()).normalized()
+        self.update()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_start is None:
+            super().mouseReleaseEvent(event)
+            return
+        rect = QRect(self._drag_start, event.position().toPoint()).normalized()
+        self._drag_start = None
+        self._drag_rect = None
+        self.update()
+        region = self._region_from(rect)
+        if region is not None:
+            self.region_selected.emit(region)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self._image_rect.isEmpty():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if self._region is not None and self._frame_size is not None:
+            rect = self._display_rect(self._region)
+            self._dim_outside(painter, rect)
+            painter.setPen(QPen(QColor(SELECTED_BORDER), REGION_BORDER))
+            painter.drawRect(rect)
+        if self._drag_rect is not None:
+            painter.setPen(
+                QPen(QColor(SELECTED_BORDER), REGION_BORDER, Qt.PenStyle.DashLine)
+            )
+            painter.drawRect(self._drag_rect)
+        painter.end()
+
+    def _dim_outside(self, painter: QPainter, rect: QRect) -> None:
+        """Dämpar bilden utanför ytan, så den valda ytan syns."""
+        outside = QPainterPath()
+        outside.addRect(QRectF(self._image_rect))
+        inside = QPainterPath()
+        inside.addRect(QRectF(rect))
+        painter.fillPath(outside.subtracted(inside), REGION_DIM)
+
+    def _display_rect(self, region: Region) -> QRect:
+        """Ytan i widgetens koordinater."""
+        width, height = self._frame_size
+        scale_x = self._image_rect.width() / width
+        scale_y = self._image_rect.height() / height
+        return QRect(
+            self._image_rect.x() + round(region.x * scale_x),
+            self._image_rect.y() + round(region.y * scale_y),
+            round(region.width * scale_x),
+            round(region.height * scale_y),
+        )
+
+    def _region_from(self, rect: QRect) -> Region | None:
+        """Skärmrektangeln som en yta i bildens pixlar."""
+        if self._frame_size is None or self._image_rect.isEmpty():
+            return None
+        clipped = rect.intersected(self._image_rect)
+        if clipped.width() < MIN_DRAG_PIXELS or clipped.height() < MIN_DRAG_PIXELS:
+            return None
+        width, height = self._frame_size
+        scale_x = width / self._image_rect.width()
+        scale_y = height / self._image_rect.height()
+        region = Region(
+            round((clipped.x() - self._image_rect.x()) * scale_x),
+            round((clipped.y() - self._image_rect.y()) * scale_y),
+            round(clipped.width() * scale_x),
+            round(clipped.height() * scale_y),
+        )
+        return region.clamp(width, height)
 
 
 def draw_detections(painter: QPainter, detections: list[Detection]) -> None:
@@ -126,6 +285,8 @@ class ResourceMeter(QWidget):
 
 class StreamPanel(QFrame):
     source_requested = Signal(str, str, object, object)
+    #: panelens id och den nya ytan, eller None när hela bilden används (TASK-193)
+    region_changed = Signal(str, object)
 
     def __init__(
         self,
@@ -144,6 +305,11 @@ class StreamPanel(QFrame):
         show_frames, hide_frames = badge_delays(settings)
         self.badge = BadgeTracker(show_frames, hide_frames, badge_swap_frames(settings))
         self.latest: StreamFrame | None = None
+        # ytan detektionen körs i, i bildens pixlar (TASK-193)
+        self.region: Region | None = (
+            load_region(settings, source_id) if settings is not None else None
+        )
+        self._frame_size: tuple[int, int] | None = None
         self._active: tuple[str, object] = ("none", None)
         self._lost_attempts = 0
         self._last_selected_index = 0
@@ -163,6 +329,17 @@ class StreamPanel(QFrame):
         self.maximize_button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
         self.maximize_button.setAccessibleName("Maximera bilden")
         top.addWidget(self.maximize_button)
+        # ytan som detektionen och fångsten begränsas till (TASK-193)
+        self.region_button = button(S_REGION)
+        self.region_button.setCheckable(True)
+        self.region_button.setToolTip(S_REGION_TOOLTIP)
+        self.region_button.toggled.connect(self._on_region_toggled)
+        top.addWidget(self.region_button)
+        self.clear_region_button = button(S_CLEAR_REGION)
+        self.clear_region_button.setToolTip(S_CLEAR_REGION_TOOLTIP)
+        self.clear_region_button.setEnabled(self.region is not None)
+        self.clear_region_button.clicked.connect(self.clear_region)
+        top.addWidget(self.clear_region_button)
         self.fps_label = QLabel()
         self.fps_label.setFont(QFont("", 12, QFont.Weight.Bold))
         self.source_combo = QComboBox()
@@ -187,8 +364,9 @@ class StreamPanel(QFrame):
         top.addWidget(self.resolution_combo)
         top.addWidget(self.format_combo)
         layout.addLayout(top)
-        self.display = QLabel()
-        self.display.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.display = VideoDisplay()
+        self.display.set_region(self.region)
+        self.display.region_selected.connect(self._on_region_selected)
         layout.addWidget(self.display, 1)
         self.lost_widget = QWidget()
         lost_layout = QVBoxLayout(self.lost_widget)
@@ -361,6 +539,72 @@ class StreamPanel(QFrame):
         else:
             self.source_combo.setCurrentIndex(0)
 
+    def set_region(self, region: Region | None) -> None:
+        """Sätter ytan detektionen körs i och sparar valet (TASK-193)."""
+        self.region = region
+        if self.settings is not None:
+            if region is None:
+                clear_region(self.settings, self.source_id)
+            else:
+                save_region(self.settings, self.source_id, region)
+        self.display.set_region(region)
+        self.clear_region_button.setEnabled(region is not None)
+        self.region_changed.emit(self.source_id, region)
+
+    def clear_region(self) -> None:
+        """Tillbaka till hela bildytan (TASK-193)."""
+        self.set_region(None)
+
+    def _on_region_toggled(self, enabled: bool) -> None:
+        """Markeringsläget följer knappen, så ett drag i bilden tar en yta."""
+        self.display.set_selection_mode(enabled)
+
+    def _on_region_selected(self, region: Region) -> None:
+        """En markerad yta stänger av markeringsläget (TASK-193)."""
+        self.region_button.setChecked(False)
+        self.set_region(region)
+
+    def _apply_frame_size(self, frame: np.ndarray) -> None:
+        """Begränsar en sparad yta till bildens storlek (TASK-193).
+
+        En yta som sparats för en annan upplösning klipps mot ramen, så den
+        aldrig pekar utanför bilden. Passar den inte alls tas den bort.
+        """
+        height, width = frame.shape[:2]
+        if self._frame_size == (width, height):
+            return
+        self._frame_size = (width, height)
+        self.display.set_frame_size(width, height)
+        if self.region is not None:
+            clamped = self.region.clamp(width, height)
+            if clamped != self.region:
+                self.set_region(clamped)
+
+    def _active_region(self, frame: np.ndarray) -> Region | None:
+        """Den sparade ytan begränsad till ramens storlek."""
+        if self.region is None:
+            return None
+        height, width = frame.shape[:2]
+        return self.region.clamp(width, height)
+
+    def capture_frame(self) -> StreamFrame | None:
+        """Senaste ramen beskuren till den valda ytan (TASK-193).
+
+        Detektionerna flyttas med, så de ligger i den beskurna bildens
+        koordinater när annoteringsvyn ritar dem.
+        """
+        latest = self.latest
+        if latest is None:
+            return None
+        region = self._active_region(latest.frame)
+        if region is None:
+            return latest
+        return replace(
+            latest,
+            frame=region.crop(latest.frame),
+            detections=region.to_region(latest.detections),
+        )
+
     def _show_message(self, text: str) -> None:
         """Visar en text i stället för bilden och släpper senaste ramen."""
         self.display.setText(text)
@@ -368,9 +612,14 @@ class StreamPanel(QFrame):
         self.display.setStyleSheet(f"color: {MUTED_TEXT}; font-size: 24px;")
         self.display.setAutoFillBackground(True)
         self.display.show()
+        # ingen bild bakom texten, så ingen yta ritas ut (TASK-193)
+        self.display.set_image_rect(QRect())
         self.lost_widget.hide()
         self.fps_label.clear()
         self.latest = None
+        # ingen bild att markera en yta i (TASK-193)
+        self.region_button.setChecked(False)
+        self.region_button.setEnabled(False)
 
     def _show_no_source(self) -> None:
         self._show_message(NO_SOURCE)
@@ -395,6 +644,9 @@ class StreamPanel(QFrame):
         self._lost_attempts += 1
         self.display.hide()
         self.lost_widget.show()
+        # ingen bild att markera en yta i (TASK-193)
+        self.region_button.setChecked(False)
+        self.region_button.setEnabled(False)
         if self._lost_attempts <= MAX_AUTO_RETRIES:
             self.lost_label.setText(S_CONNECTING.format(self._lost_attempts, MAX_AUTO_RETRIES + 1))
             self.retry_button.hide()
@@ -428,6 +680,8 @@ class StreamPanel(QFrame):
         if self._lost_attempts:
             self.reset_connection_state()
         self.latest = stream_frame
+        self._apply_frame_size(stream_frame.frame)
+        self.region_button.setEnabled(True)
         self.fps_label.setText(f"{stream_frame.fps:.1f} fps" if stream_frame.fps else "")
         image = self._to_qimage(stream_frame.frame)
         painter = QPainter(image)
@@ -440,6 +694,16 @@ class StreamPanel(QFrame):
         )
         self._draw_badges(scaled, stream_frame.detections)
         self.display.setPixmap(scaled)
+        self.display.set_image_rect(self._centered_rect(scaled.size()))
+
+    def _centered_rect(self, size: QSize) -> QRect:
+        """Bildens plats i widgeten; QLabel centrerar den skalade bilden."""
+        return QRect(
+            (self.display.width() - size.width()) // 2,
+            (self.display.height() - size.height()) // 2,
+            size.width(),
+            size.height(),
+        )
 
     def _draw_badges(self, pixmap: QPixmap, detections: list[Detection]) -> None:
         """Ritar klassmärkena på den skalade bilden (TASK-84).

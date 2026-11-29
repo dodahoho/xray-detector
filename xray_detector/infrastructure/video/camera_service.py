@@ -1,9 +1,10 @@
 import threading
 import time
 
+import numpy as np
 from PySide6.QtCore import QThread, Signal
 
-from xray_detector.domain.capture import StreamFrame
+from xray_detector.domain.capture import Region, StreamFrame
 from xray_detector.domain.detection import Detection
 from xray_detector.infrastructure.detectors.base import BaseDetector
 from xray_detector.infrastructure.detectors.smoothing import DetectionSmoother
@@ -23,6 +24,8 @@ class StreamWorker(QThread):
         self.source = source
         self._detector: BaseDetector | None = None
         self._detections: list[Detection] = []
+        # ytan detektionen körs i; None betyder hela bilden (TASK-193)
+        self._region: Region | None = None
         self._smoother = DetectionSmoother()
         # GUI-tråden byter detektor medan run() läser den, så tillståndet som
         # delas mellan trådarna skyddas av ett lås (TASK-180).
@@ -51,6 +54,38 @@ class StreamWorker(QThread):
     def _next_sequence(self) -> int:
         self._sequence += 1
         return self._sequence
+
+    def set_region(self, region: Region | None) -> None:
+        """Ytan detektionen körs i; None betyder hela bilden (TASK-193).
+
+        Ytan läses under samma lås som detektorn, så ett byte mitt i en ram
+        ger antingen den gamla eller den nya ytan för hela detektionen.
+        """
+        with self._lock:
+            self._region = region
+
+    @property
+    def region(self) -> Region | None:
+        """Ytan detektionen körs i (TASK-193)."""
+        with self._lock:
+            return self._region
+
+    @staticmethod
+    def _detect(
+        detector: BaseDetector, frame: np.ndarray, region: Region | None
+    ) -> list[Detection]:
+        """Kör detektorn på den valda ytan och flyttar rutorna till bilden (TASK-193).
+
+        Modellen ser bara ytan, så detaljerna i den får hela inferensens
+        upplösning. Rutorna flyttas tillbaka till bildens koordinater, så
+        overlayn ritar dem på rätt plats i den visade hela bilden.
+        """
+        if region is None:
+            return detector.detect(frame)
+        area = region.clamp(frame.shape[1], frame.shape[0])
+        if area is None:
+            return []
+        return area.to_frame(detector.detect(area.crop(frame)))
 
     def _measure_fps(self) -> float | None:
         """Faktisk uppspelningshastighet, uppmätt över glidande 30 ramar."""
@@ -98,6 +133,7 @@ class StreamWorker(QThread):
                     )
                     self._last_frame_time = now
                     detector = self._detector
+                    region = self._region
                     generation = self._generation
                     previous = list(self._detections)
                 self.frame_ready.emit(
@@ -112,7 +148,7 @@ class StreamWorker(QThread):
                 )
                 if detector is not None:
                     try:
-                        found = detector.detect(frame)
+                        found = self._detect(detector, frame, region)
                     except Exception as exc:
                         self.error_occurred.emit(self.source_id, str(exc))
                         self.msleep(500)
@@ -142,6 +178,8 @@ class CameraService:
     def __init__(self) -> None:
         self._workers: dict[str, StreamWorker] = {}
         self._detector: BaseDetector | None = None
+        # ytan per ström, så en ny worker ärver den innan första ramen (TASK-193)
+        self._regions: dict[str, Region | None] = {}
 
     def set_source(self, source_id: str, source: VideoSource | None) -> StreamWorker | None:
         self.stop_source(source_id)
@@ -151,6 +189,8 @@ class CameraService:
         # en ny worker ärver den detektor som är vald just nu, annars tappar
         # strömmen detektionen när källan byts (TASK-180)
         worker.set_detector(self._detector)
+        # ytan sätts före start, så ingen ram hinner detekteras i hela bilden
+        worker.set_region(self._regions.get(source_id))
         self._workers[source_id] = worker
         worker.start()
         return worker
@@ -159,6 +199,13 @@ class CameraService:
         self._detector = detector
         for worker in self._workers.values():
             worker.set_detector(detector)
+
+    def set_region(self, source_id: str, region: Region | None) -> None:
+        """Ytan detektionen körs i för en ström (TASK-193)."""
+        self._regions[source_id] = region
+        worker = self._workers.get(source_id)
+        if worker is not None:
+            worker.set_region(region)
 
     def worker(self, source_id: str) -> StreamWorker | None:
         return self._workers.get(source_id)

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 
 from xray_detector.application import model_registry
 from xray_detector.application.background_task import BackgroundTask
-from xray_detector.domain.capture import StreamFrame, VideoMode
+from xray_detector.domain.capture import Region, StreamFrame, VideoMode
 from xray_detector.domain.config import AppConfig
 from xray_detector.infrastructure.detectors.base import BaseDetector
 from xray_detector.infrastructure.system.resources import ResourceMonitor, ResourceUsage
@@ -202,6 +202,7 @@ class DetectionView(QWidget):
         )
         for panel in (self.left, self.right):
             panel.source_requested.connect(self._on_source_requested)
+            panel.region_changed.connect(self._on_region_changed)
             self.panels.add_panel(panel, panel.maximize_button)
         layout.addWidget(self.panels, 1)
         self.resource_timer = QTimer(self)
@@ -423,6 +424,10 @@ class DetectionView(QWidget):
         if not self._paused:
             self.camera_service.set_detector(self._active_detector())
 
+    def _panel(self, source_id: str) -> StreamPanel:
+        """Panelen som hör till strömmens id."""
+        return self.left if source_id == "left" else self.right
+
     def _on_source_requested(
         self, source_id: str, kind: str, value: object, mode: VideoMode | None = None
     ) -> None:
@@ -432,12 +437,19 @@ class DetectionView(QWidget):
         self._start_source(source_id, build_source(kind, value, mode))
 
     def _start_source(self, source_id: str, source: VideoSource | None) -> None:
+        # ytan sätts före källan, så den nya workern ärver den innan första
+        # ramen och ingen ram hinner detekteras i hela bilden (TASK-193)
+        self.camera_service.set_region(source_id, self._panel(source_id).region)
         worker = self.camera_service.set_source(source_id, source)
         if worker is not None:
             worker.frame_ready.connect(self._on_frame)
             worker.source_lost.connect(self._on_source_lost)
             worker.error_occurred.connect(self._on_error)
             worker.set_detector(self._active_detector())
+
+    def _on_region_changed(self, source_id: str, region: Region | None) -> None:
+        """Den valda ytan slår igenom i strömmen direkt (TASK-193)."""
+        self.camera_service.set_region(source_id, region)
 
     def _start_file_sources(self, source_id: str, path: object) -> None:
         """Startar videofilerna från början samtidigt (TASK-171).
@@ -460,12 +472,10 @@ class DetectionView(QWidget):
             # en ram som hann iväg innan pausen får inte skriva över
             # pausmeddelandet (TASK-180)
             return
-        panel = self.left if stream_frame.source_id == "left" else self.right
-        panel.show_frame(stream_frame)
+        self._panel(stream_frame.source_id).show_frame(stream_frame)
 
     def _on_source_lost(self, source_id: str) -> None:
-        panel = self.left if source_id == "left" else self.right
-        panel.show_source_lost()
+        self._panel(source_id).show_source_lost()
 
     def _on_error(self, source_id: str, message: str) -> None:
         self.error_occurred.emit(f"Detektorfel ({source_id}): {message}")
@@ -598,8 +608,12 @@ class DetectionView(QWidget):
                 task.wait(timeout_ms)
 
     def _on_capture(self) -> None:
+        # bara den markerade ytan fångas, med detektionerna i ytans
+        # koordinater (TASK-193)
         captures: list[StreamFrame] = [
-            panel.latest for panel in (self.left, self.right) if panel.latest is not None
+            frame
+            for frame in (panel.capture_frame() for panel in (self.left, self.right))
+            if frame is not None
         ]
         if not captures:
             self.error_occurred.emit("Ingen videokälla att fånga ifrån")
