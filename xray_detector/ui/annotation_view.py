@@ -67,6 +67,9 @@ __all__ = [
     "ZoomOverlay",
 ]
 
+# luften mellan klassvalet och inställningarna, så klassgruppen syns för sig (TASK-205)
+CLASS_GROUP_GAP = 24
+
 
 class AnnotationView(QWidget):
     saved = Signal()
@@ -89,6 +92,17 @@ class AnnotationView(QWidget):
         self._save_task: BackgroundTask | None = None
         layout = QVBoxLayout(self)
         bar = QHBoxLayout()
+        # spara och avbryt är vyens åtgärder och står först; klassvalet hör till
+        # arbetet med bilderna och ligger till höger om en stretch (TASK-205)
+        self.save_button = button(
+            with_hint(mnemonic("Spara till dataset", "P"), "Enter"), primary=True
+        )
+        self.save_button.clicked.connect(self.save)
+        bar.addWidget(self.save_button)
+        self.cancel_button = button(with_hint("Avbryt", "Esc"))
+        self.cancel_button.clicked.connect(self.cancelled.emit)
+        bar.addWidget(self.cancel_button)
+        bar.addStretch(1)
         bar.addWidget(QLabel("Klass:"))
         self.class_combo = QComboBox()
         self.class_combo.setEditable(True)
@@ -108,15 +122,8 @@ class AnnotationView(QWidget):
         self.remove_class_button.setToolTip("Ta bort den valda klassen ur listan (Ctrl+-)")
         self.remove_class_button.clicked.connect(self._on_remove_class)
         bar.addWidget(self.remove_class_button)
-        bar.addStretch(1)
-        self.save_button = button(
-            with_hint(mnemonic("Spara till dataset", "P"), "Enter"), primary=True
-        )
-        self.save_button.clicked.connect(self.save)
-        bar.addWidget(self.save_button)
-        self.cancel_button = button(with_hint("Avbryt", "Esc"))
-        self.cancel_button.clicked.connect(self.cancelled.emit)
-        bar.addWidget(self.cancel_button)
+        # klassvalet är en egen grupp, med luft till inställningarna (TASK-205)
+        bar.addSpacing(CLASS_GROUP_GAP)
         self.settings_button = settings_button(self, "Inställningar – Annotation")
         bar.addWidget(self.settings_button)
         self.theme_toggle = ThemeToggle(self.settings)
