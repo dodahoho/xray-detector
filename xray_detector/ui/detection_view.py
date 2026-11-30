@@ -38,6 +38,7 @@ from xray_detector.ui.settings_dialog import (
     DetectionModelSection,
     RegionSection,
     SettingsDialog,
+    SourceSection,
     settings_button,
 )
 from xray_detector.ui.shortcuts import bind_shortcut, mnemonic, with_hint
@@ -170,7 +171,7 @@ class DetectionView(QWidget):
             "Inställningar – Detektion",
             self._settings_sections,
             before_open=self._stop_marking,
-            after_close=self._detach_model_card,
+            after_close=self._detach_cards,
         )
         bar.addWidget(self.settings_button)
         self.theme_toggle = ThemeToggle(settings)
@@ -221,6 +222,14 @@ class DetectionView(QWidget):
             panel.region_changed.connect(self._on_region_changed)
             panel.save_marking_requested.connect(self._save_marking)
             self.panels.add_panel(panel, panel.maximize_button)
+        # källväljaren låg förut i panelens rad och står nu i vyens
+        # inställningar (TASK-202); kortet äger väljarna mellan gångerna, som
+        # modellkortet, så valet finns kvar
+        self.source_card = SourceSection(
+            {panel.source_id: panel.source_selector() for panel in (self.left, self.right)},
+            parent=self,
+        )
+        self.source_card.hide()
         # en delad yta ska vara densamma i båda panelerna redan vid start
         if self._region_shared:
             self._apply_shared_region()
@@ -337,10 +346,11 @@ class DetectionView(QWidget):
             self.settings.setValue(f"detection/source_{panel.source_id}_value", value)
 
     def _settings_sections(self) -> list:
-        """Detektionsvyns egna inställningar: modellen, klassfiltret, märket och ytan.
+        """Detektionsvyns egna inställningar: modellen, källorna, klassfiltret, märket och ytan.
 
         Modellvalet, modellistan och tröskeln låg förut i vyens översta rad och
-        ligger först här (TASK-196). Klassfiltret följer vald modell (TASK-53)
+        ligger först här (TASK-196). Källväljaren låg i panelernas översta rad och
+        har flyttat hit (TASK-202). Klassfiltret följer vald modell (TASK-53)
         och märkets fördröjningar styr hur snabbt en klass visas och döljs i
         videofönstren (TASK-84). Trögheten i märkenas platsbyten ställs in på
         samma ställe (TASK-86). Ytan som detektionen och fångsten begränsas
@@ -348,6 +358,7 @@ class DetectionView(QWidget):
         """
         return [
             self.model_card,
+            self.source_card,
             ClassFilterSection(
                 self.model_class_names(),
                 self._disabled_classes(self.model_combo.currentData()),
@@ -372,6 +383,18 @@ class DetectionView(QWidget):
         if self.model_section.parent() is not None:
             self.model_section.hide()
             self.model_section.setParent(None)
+
+    def _detach_cards(self) -> None:
+        """Lämnar tillbaka fälten innan inställningsdialogen rivs.
+
+        Modellkortet och källkortet lånas av dialogen medan inställningarna är
+        öppna. Dialogen har WA_DeleteOnClose, så korten måste tillbaka innan Qt
+        förstör dialogens barn; annars försvinner modellvalet, tröskeln och
+        källväljarna mellan två gånger (TASK-196, TASK-202).
+        """
+        self._detach_model_card()
+        self.source_card.hide()
+        self.source_card.setParent(self)
 
     def _detach_model_card(self) -> None:
         """Tar tillbaka modellkortet innan inställningsdialogen rivs (TASK-196).

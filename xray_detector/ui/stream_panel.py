@@ -2,8 +2,10 @@
 
 Panelerna låg tidigare i detection_view.py och flyttades hit när vyfilen
 delades upp. StreamPanel äger en videoström: källväljare, upplösning, format,
-bildruta, märken och återanslutning. ResourceMeter visar en resurs som etikett,
-stapel och värde.
+bildruta, märken och återanslutning. Källväljaren ligger i detektionsvyns
+inställningar (TASK-202): panelen bygger den och läser valet ur den, medan
+vyns källkort äger den. ResourceMeter visar en resurs som etikett, stapel och
+värde.
 
 Panelen har också en maximera-knapp (TASK-164). Den gör inget förrän vyn
 kopplar den till en PanelSplit, så panelen går att använda utan den.
@@ -558,6 +560,9 @@ class StreamPanel(QFrame):
         top.addWidget(self.save_marking_button)
         self.fps_label = QLabel()
         self.fps_label.setFont(QFont("", 12, QFont.Weight.Bold))
+        # källväljaren ligger i vyns inställningar sedan TASK-202: panelen
+        # bygger den och vyns källkort tar över den, så valet, signalen och
+        # sparandet är desamma som förut
         self.source_combo = QComboBox()
         self.source_combo.addItem(NO_SOURCE, "none")
         for device in self.devices:
@@ -567,6 +572,8 @@ class StreamPanel(QFrame):
             self.source_combo.addItem(label, f"uvc:{device.index}")
         self.source_combo.addItem(OPEN_FILE, "file")
         self.source_combo.currentIndexChanged.connect(self._on_source_changed)
+        self.source_combo.setParent(self)
+        self.source_combo.hide()
         self.resolution_combo = QComboBox()
         self.resolution_combo.setToolTip("Upplösning som enheten erbjuder")
         self.resolution_combo.currentIndexChanged.connect(self._on_resolution_changed)
@@ -576,7 +583,6 @@ class StreamPanel(QFrame):
         self._set_mode_controls_visible(False)
         top.addWidget(self.fps_label)
         top.addStretch(1)
-        top.addWidget(self.source_combo)
         top.addWidget(self.resolution_combo)
         top.addWidget(self.format_combo)
         layout.addLayout(top)
@@ -600,6 +606,14 @@ class StreamPanel(QFrame):
         self.lost_widget.hide()
         layout.addWidget(self.lost_widget, 1)
         self._show_no_source()
+
+    def source_selector(self) -> QComboBox:
+        """Källväljaren som detektionsvyns inställningar visar (TASK-202).
+
+        Panelen bygger väljaren och läser valet ur den; vyns källkort äger den,
+        så panelen håller den bara gömd tills kortet tar över den.
+        """
+        return self.source_combo
 
     def _on_source_changed(self, *_args) -> None:
         self._retry_timer.stop()

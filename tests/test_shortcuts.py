@@ -296,15 +296,19 @@ def test_space_does_not_fire_on_inactive_tab(qapp, window):
 
 
 def test_space_captures_while_a_dropdown_has_focus(qapp, window):
-    """Space fångar även när ett inmatningsfält har fokus (TASK-114, TASK-196).
+    """Space fångar även när ett inmatningsfält har fokus (TASK-114, TASK-202).
 
-    Tröskelfältet flyttade till vyns inställningar, så fältet som prövas är
-    källväljaren, som öppnar sin lista med Space om genvägen inte vinner.
+    Tröskelfältet och källväljaren flyttade till vyns inställningar, så fältet
+    som prövas är upplösningsväljaren. Den hör till en UVC-källa och är därför
+    dold tills en sådan väljs, och den öppnar sin lista med Space om genvägen
+    inte vinner.
     """
     messages = []
     window.detection_view.error_occurred.connect(messages.append)
     window.tabs.setCurrentIndex(0)
-    window.detection_view.left.source_combo.setFocus()
+    combo = window.detection_view.left.resolution_combo
+    combo.show()
+    combo.setFocus()
     qapp.processEvents()
 
     press(window, Qt.Key.Key_Space)

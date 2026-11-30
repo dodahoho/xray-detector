@@ -56,7 +56,7 @@ TRAIN_RATIO_DEFAULT = 80
 AUGMENTATION_KEY = "training/augmentation"
 CLASS_COLUMNS = 5
 CLASS_LIST_MAX_HEIGHT = 420
-REGION_LABELS = {"left": "Vänster", "right": "Höger"}
+PANEL_LABELS = {"left": "Vänster", "right": "Höger"}
 REGION_FIELDS = (
     ("x", "X (px)"),
     ("y", "Y (px)"),
@@ -436,7 +436,7 @@ class RegionSection(FormCard):
                 continue
             size = self._frame_size(source_id)
             region = self._shown_region(source_id)
-            title = "Båda källorna" if self.shared else REGION_LABELS[source_id]
+            title = "Båda källorna" if self.shared else PANEL_LABELS[source_id]
             self.titles[source_id].setText(f"<b>{title}</b>")
             for name, field in self.fields[source_id].items():
                 if region is None:
@@ -628,6 +628,32 @@ class DetectionModelSection(FormCard):
         hint.setWordWrap(True)
         hint.setStyleSheet(f"color: {MUTED_TEXT};")
         form.addRow(hint)
+
+
+class SourceSection(FormCard):
+    """Videokällan per panel i detektionsvyns inställningar (TASK-202).
+
+    Kortet bygger inga egna fält: panelen skapar sin källväljare och kortet äger
+    den sedan, som modellkortet (TASK-196). Ett annat val startar strömmen
+    direkt, och väljaren syns bara här.
+    """
+
+    def __init__(self, selectors: dict, parent=None) -> None:
+        super().__init__("Videokälla", parent)
+        for source_id in ("left", "right"):
+            selector = selectors[source_id]
+            self.form.addRow(f"{PANEL_LABELS[source_id]}:", selector)
+            # panelen håller väljaren gömd mellan gångerna, och hide() sätter en
+            # flagga som en layout inte rensar: kortet måste visa den själv
+            selector.show()
+        hint = QLabel(
+            "Källan startas direkt när ett annat val görs. Upplösning och "
+            "pixelformat ställs in i raden ovanför bilden, när en UVC-kamera är "
+            "vald."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {MUTED_TEXT};")
+        self.form.addRow(hint)
 
 
 class ClassFilterSection(QGroupBox):

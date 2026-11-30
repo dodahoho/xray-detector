@@ -1,9 +1,18 @@
-"""Detektionsvyns översta rad och modellfälten i dess inställningar (TASK-196)."""
+"""Detektionsvyns översta rad, källväljaren och modellfälten i inställningarna.
+
+Raden och modellfälten hör till TASK-196; källväljaren flyttade in i
+inställningarna i TASK-202.
+"""
 
 import pytest
+from PySide6.QtWidgets import QComboBox, QFileDialog
 
 from xray_detector.ui.main_window import MainWindow
-from xray_detector.ui.settings_dialog import DetectionModelSection, SettingsDialog
+from xray_detector.ui.settings_dialog import (
+    DetectionModelSection,
+    SettingsDialog,
+    SourceSection,
+)
 
 # testerna startar MainWindow och tar därför sekunder (TASK-154)
 pytestmark = pytest.mark.slow
@@ -151,3 +160,127 @@ def test_the_settings_can_be_opened_twice_with_the_same_fields(window, monkeypat
     assert view.model_card.parent() is view
     assert view.conf_spin.parent() is view.model_card
     assert view.conf_spin.value() == 0.65
+
+
+def _panel_row(panel):
+    """Panelens översta rad, där maximera-knappen och fps-raden ligger."""
+    return panel.layout().itemAt(0).layout()
+
+
+def test_the_source_selector_left_the_panel_row(window):
+    """Källväljaren ligger inte längre i panelens rad (TASK-202)."""
+    view = window.detection_view
+
+    for panel in (view.left, view.right):
+        row = _panel_row(panel)
+        widgets = [row.itemAt(index).widget() for index in range(row.count())]
+
+        assert panel.source_combo not in widgets
+        assert panel.source_combo in view.source_card.findChildren(QComboBox)
+    assert view.source_card.isHidden()
+
+
+def test_the_source_card_follows_the_model_card(window, monkeypatch):
+    """Båda panelernas källväljare står i inställningarna, efter modellen."""
+    view = window.detection_view
+
+    dialog = _open_settings(monkeypatch, view.settings_button)
+
+    sections = [dialog.layout().itemAt(i).widget() for i in range(dialog.layout().count())]
+    card = next(section for section in sections if isinstance(section, SourceSection))
+    assert sections.index(card) == sections.index(view.model_card) + 1
+    for panel in (view.left, view.right):
+        assert panel.source_combo.parent() is card
+
+
+def test_the_source_selector_is_visible_in_the_dialog(qapp, window, monkeypatch):
+    """Panelen håller väljaren gömd mellan gångerna; dialogen visar den."""
+    view = window.detection_view
+    opened: list = []
+    monkeypatch.setattr(SettingsDialog, "exec", lambda self: opened.append(self))
+
+    view.settings_button.click()
+    dialog = opened[0]
+    dialog.show()
+    qapp.processEvents()
+
+    assert view.left.source_combo.isVisible()
+    assert view.right.source_combo.isVisible()
+    dialog.close()
+
+
+def test_the_source_card_comes_back_to_the_view(window, monkeypatch):
+    """Dialogen river sina barn när den stängs, så kortet måste tillbaka."""
+    view = window.detection_view
+    _close_on_exec(monkeypatch)
+
+    view.settings_button.click()
+
+    assert view.source_card.parent() is view
+    assert view.source_card.isHidden()
+    # väljarna lever vidare i kortet, så panelernas val finns kvar
+    for panel in (view.left, view.right):
+        assert panel.source_combo.parent() is view.source_card
+        assert panel.current_source() == ("none", None)
+
+
+def test_the_source_selector_keeps_working_between_two_openings(window, monkeypatch):
+    """Samma väljare lånas ut varje gång, så valet finns kvar (TASK-196, TASK-202)."""
+    view = window.detection_view
+    view.left.source_combo.addItem("Videofil: kvar.mp4", "file:C:/media/kvar.mp4")
+    view.left.source_combo.setCurrentIndex(
+        view.left.source_combo.findData("file:C:/media/kvar.mp4")
+    )
+    _close_on_exec(monkeypatch)
+
+    view.settings_button.click()
+    view.settings_button.click()
+
+    assert view.left.source_combo.parent() is view.source_card
+    assert view.left.source_combo.currentText() == "Videofil: kvar.mp4"
+
+
+def test_choosing_a_video_file_in_the_settings_starts_the_stream(
+    qapp, window, monkeypatch, video_file
+):
+    """Ett val i inställningarna startar strömmen som förut (TASK-202)."""
+    view = window.detection_view
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        staticmethod(lambda *args, **kwargs: (str(video_file), "")),
+    )
+    opened: list = []
+    monkeypatch.setattr(SettingsDialog, "exec", lambda self: opened.append(self))
+    view.settings_button.click()
+    dialog = opened[0]
+    dialog.show()
+    qapp.processEvents()
+
+    combo = view.left.source_selector()
+    combo.setCurrentIndex(combo.findData("file"))
+    qapp.processEvents()
+
+    assert view.left.current_source() == ("file", str(video_file))
+    assert combo.currentText() == "Videofil: stream.mp4"
+    dialog.close()
+
+
+def test_the_chosen_source_is_saved_for_the_next_start(
+    qapp, window, monkeypatch, video_file
+):
+    """Valet som görs i inställningarna sparas vid stängning, som förut (TASK-202)."""
+    view = window.detection_view
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        staticmethod(lambda *args, **kwargs: (str(video_file), "")),
+    )
+    combo = view.left.source_selector()
+    combo.setCurrentIndex(combo.findData("file"))
+    qapp.processEvents()
+
+    view.save_settings()
+
+    assert view.settings.value("detection/source_left_kind", type=str) == "file"
+    assert view.settings.value("detection/source_left_value") == str(video_file)
