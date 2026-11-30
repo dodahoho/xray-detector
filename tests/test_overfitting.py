@@ -114,7 +114,7 @@ def test_manifest_records_the_abort_reason(tmp_path):
     weights.write_bytes(b"vikter")
     state = _RunState(
         status="aborted",
-        reason="Tidigt stopp: valvärdet förbättrades inte under de senaste 2 epokerna",
+        reason="Tidigt stopp: val-värdet förbättrades inte under de senaste 2 epokerna",
         epochs_completed=7,
     )
 
@@ -340,7 +340,7 @@ def test_view_shows_why_the_training_was_aborted(qapp, tmp_path):
     messages = []
     view.status_changed.connect(messages.append)
 
-    view._on_abort_reason("Tidigt stopp: valvärdet förbättrades inte sedan epok 2")
+    view._on_abort_reason("Tidigt stopp: val-värdet förbättrades inte sedan epok 2")
 
     assert view.epoch_label.text().startswith("Avbruten:")
     assert "epok 2" in view.epoch_label.text()
@@ -352,7 +352,7 @@ def test_worker_emits_the_abort_reason(qapp, tmp_path):
 
     from xray_detector.infrastructure.training.trainer import TrainingWorker
 
-    reason = "Tidigt stopp: valvärdet förbättrades inte sedan epok 2"
+    reason = "Tidigt stopp: val-värdet förbättrades inte sedan epok 2"
     script = (
         "import sys\n"
         f"sys.stdout.write({abort_line(reason)!r} + '\\n')\n"

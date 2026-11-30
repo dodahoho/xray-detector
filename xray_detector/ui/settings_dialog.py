@@ -345,26 +345,26 @@ class BadgeSection(FormCard):
         show_frames, hide_frames = badge_delays(settings)
         self.show_frames = QSpinBox()
         self.show_frames.setRange(1, 60)
-        self.show_frames.setSuffix(" ramar")
+        self.show_frames.setSuffix(" bildrutor")
         self.show_frames.setValue(show_frames)
         self.show_frames.valueChanged.connect(self._on_show_changed)
         form.addRow(QLabel("Visa efter:"), self.show_frames)
         self.hide_frames = QSpinBox()
         self.hide_frames.setRange(1, 120)
-        self.hide_frames.setSuffix(" ramar")
+        self.hide_frames.setSuffix(" bildrutor")
         self.hide_frames.setValue(hide_frames)
         self.hide_frames.valueChanged.connect(self._on_hide_changed)
         form.addRow(QLabel("Dölj efter:"), self.hide_frames)
         self.swap_frames = QSpinBox()
         self.swap_frames.setRange(1, 120)
-        self.swap_frames.setSuffix(" ramar")
+        self.swap_frames.setSuffix(" bildrutor")
         self.swap_frames.setValue(badge_swap_frames(settings))
         self.swap_frames.valueChanged.connect(self._on_swap_changed)
         form.addRow(QLabel("Byt plats efter:"), self.swap_frames)
         hint = QLabel(
-            "Antal ramar i följd som klassen måste detekteras i innan märket "
+            "Antal bildrutor i följd som klassen måste detekteras i innan märket "
             "visas, respektive saknas i innan det döljs. Platsbytet kräver "
-            "lika många ramar i följd där en annan klass är säkrare, så två "
+            "lika många bildrutor i följd där en annan klass är säkrare, så två "
             "klasser med nästan samma sannolikhet inte byter plats ofta."
         )
         hint.setWordWrap(True)

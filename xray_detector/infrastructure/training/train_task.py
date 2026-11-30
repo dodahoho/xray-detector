@@ -299,7 +299,7 @@ def _stopped_early(args: TrainArgs, state: _RunState) -> bool:
 def _early_stop_reason(args: TrainArgs, state: _RunState) -> str:
     """Orsaken som visas i träningsvyn och sparas i manifestet (TASK-118)."""
     return (
-        f"Tidigt stopp: valvärdet förbättrades inte under de senaste "
+        f"Tidigt stopp: val-värdet förbättrades inte under de senaste "
         f"{args.overfitting_patience} epokerna (epok {state.epochs_completed} "
         f"av {args.epochs})"
     )
@@ -380,13 +380,13 @@ def main() -> None:
         "--overfitting-guard",
         default="on",
         choices=["on", "off"],
-        help="Stoppa träningen med ramverkets early stopping när valvärdet stannar",
+        help="Stoppa träningen med ramverkets early stopping när val-värdet stannar",
     )
     parser.add_argument(
         "--overfitting-patience",
         type=int,
         default=DEFAULT_PATIENCE,
-        help="Epoker utan förbättrat valvärde innan träningen stoppas",
+        help="Epoker utan förbättrat val-värde innan träningen stoppas",
     )
     parser.add_argument(
         "--name",
