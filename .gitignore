@@ -232,3 +232,6 @@ exports/
 
 # GUI-inställningar om datamappen pekas in i repot
 settings.ini
+
+# Genvägar som skapas lokalt av scripts/skapa-genvag.ps1
+*.lnk

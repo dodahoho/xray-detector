@@ -54,6 +54,27 @@ innan första epoken.
 riktiga DirectShow-namn. Utan den visas bara index (`UVC 0`, `UVC 1`), vilket
 gör det svårt att skilja ett capture-kort från en virtuell kamera.
 
+### Genväg i Windows
+
+Skapa en genväg på skrivbordet en gång per dator:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\skapa-genvag.ps1
+```
+
+Skriptet installerar beroenden om `.venv` saknas och lägger
+`X-ray detector.lnk` på skrivbordet med appens ikon. Genvägen startar
+`scripts\xray-detector.cmd` via `scripts\xray-detector.vbs`, så appen får
+ingen konsol men behåller stdout och stderr: Qt-meddelanden och
+kraschdialogen hamnar i `logs/` som vanligt.
+
+Startlogiken ligger i repot och räknar ut projektroten själv, så den fungerar
+oavsett var projektet är klonat. Själva `.lnk`-filen innehåller absoluta
+sökvägar och ska därför inte kopieras mellan datorer; kör skriptet i varje
+klon i stället. `-Plats <mapp>` lägger genvägen någon annanstans, och
+`scripts\xray-detector.cmd` kan köras direkt i en terminal när du vill se
+utskrifterna.
+
 ## Tester
 
 ```bash
