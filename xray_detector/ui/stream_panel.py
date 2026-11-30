@@ -20,7 +20,16 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -78,6 +87,8 @@ AUTO_MODE = "Auto"
 # punktstorleken är dubbelt så stor som tidigare för att synas (TASK-84)
 LABEL_POINT_SIZE = 20
 LABEL_GAP = 4
+#: Textstorleken på beskedet som visas i stället för bilden, i pixlar (TASK-198).
+MESSAGE_PIXEL_SIZE = 24
 #: Minsta drag i bilden, i skärmpixlar, innan en yta markeras (TASK-193).
 MIN_DRAG_PIXELS = 8
 #: Ytan utanför markeringen dämpas, så den valda ytan syns (TASK-193).
@@ -137,6 +148,25 @@ class VideoDisplay(QLabel):
 
     def set_frame_size(self, width: int, height: int) -> None:
         self._frame_size = (width, height)
+
+    def show_message(self, text: str) -> None:
+        """Visar en text i stället för bilden (TASK-144, TASK-198).
+
+        Textfärgen sätts i widgetens palett och storleken i dess typsnitt i
+        stället för i en stilmall. En stilmall låser widgetens palett, så
+        bakgrunden låg ett temabyte efter resten av appen. Nu är bara
+        textfärgen satt, så bakgrunden hämtas ur appens palett och byter tema
+        samtidigt som vyn.
+        """
+        self.setText(text)
+        font = QFont(self.font())
+        font.setPixelSize(MESSAGE_PIXEL_SIZE)
+        self.setFont(font)
+        palette = QPalette()
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(MUTED_TEXT))
+        self.setPalette(palette)
+        self.setAutoFillBackground(True)
+        self.show()
 
     def set_region(self, region: Region | None) -> None:
         self._region = region
@@ -818,11 +848,9 @@ class StreamPanel(QFrame):
 
     def _show_message(self, text: str) -> None:
         """Visar en text i stället för bilden och släpper senaste ramen."""
-        self.display.setText(text)
-        # bakgrunden kommer ur paletten, så ljust tema inte får en svart ruta (TASK-144)
-        self.display.setStyleSheet(f"color: {MUTED_TEXT}; font-size: 24px;")
-        self.display.setAutoFillBackground(True)
-        self.display.show()
+        # bakgrunden kommer ur paletten, så ytan följer temat (TASK-144,
+        # TASK-198)
+        self.display.show_message(text)
         # ingen bild bakom texten, så ingen yta ritas ut (TASK-193)
         self.display.set_image_rect(QRect())
         self.lost_widget.hide()

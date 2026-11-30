@@ -90,3 +90,30 @@ def test_the_detection_display_follows_the_theme(qapp):
 
     assert panel.display.autoFillBackground(), "ytan fyller inte med palettfärgen"
     assert "background" not in panel.display.styleSheet()
+
+
+def test_the_detection_display_follows_every_theme_switch(qapp):
+    """Ett temabyte slår igenom på videoytan i samma steg (TASK-198).
+
+    Textfärgen sattes förut i en stilmall. En stilmall låser widgetens palett,
+    så videoytan behöll föregående temafärg och låg ett byte efter resten av
+    appen. Nu sätts bara textfärgen, och bakgrunden följer appens palett.
+    """
+    from PySide6.QtGui import QPalette
+
+    from xray_detector.ui.stream_panel import StreamPanel
+    from xray_detector.ui.theme import apply_theme
+
+    panel = StreamPanel("left")
+    display = panel.display
+    try:
+        for theme in ("light", "dark", "light", "dark"):
+            apply_theme(qapp, theme)
+            qapp.processEvents()
+
+            window = qapp.palette().color(QPalette.ColorRole.Window)
+            assert display.palette().color(QPalette.ColorRole.Window) == window
+            # bakgrunden som faktiskt ritas, inte bara paletten
+            assert display.grab().toImage().pixelColor(2, 2) == window
+    finally:
+        apply_theme(qapp, "system")
