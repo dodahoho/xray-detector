@@ -150,7 +150,7 @@ class TrainingHistoryView(QWidget):
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self._on_export)
         buttons.addWidget(self.export_button)
-        self.delete_button = button(mnemonic("Ta bort träning", "b"))
+        self.delete_button = button(mnemonic("Ta bort träning", "o"))
         self.delete_button.setEnabled(False)
         self.delete_button.setToolTip(
             "Raderar körningens vikter, manifest, metrics och utvärdering, så "

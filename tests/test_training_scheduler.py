@@ -162,7 +162,7 @@ def test_start_button_says_schedule_when_the_run_is_queued(qapp, tmp_path):
 
     for mode in ("night", "inactivity"):
         view.run_combo.setCurrentIndex(view.run_combo.findData(mode))
-        assert view.start_button.text() == "Sche&malägg träning", mode
+        assert view.start_button.text() == "&Schemalägg träning", mode
 
     view.run_combo.setCurrentIndex(view.run_combo.findData("direct"))
     assert view.start_button.text() == "Sta&rta träning"

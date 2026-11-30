@@ -780,7 +780,7 @@ class DetectionView(QWidget):
         """Startar strömmarna och detektionen igen efter träningspausen (TASK-74).
 
         Anropas när träningen avslutas och när användaren går till fliken
-        Detektion, så strömmarna tänds igen utan att träningen behöver vara klar.
+        Detektera, så strömmarna tänds igen utan att träningen behöver vara klar.
         """
         if not self._paused:
             return

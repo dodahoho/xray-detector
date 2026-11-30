@@ -151,7 +151,7 @@ class DatasetView(QWidget):
         self.export_yolo_button = button(mnemonic("Exportera YOLO", "Y"))
         self.export_yolo_button.clicked.connect(self._on_export_yolo)
         # importen hör till samma rad som exporter: datasetet in och ut (TASK-159)
-        self.import_button = button(mnemonic("Importera", "m"))
+        self.import_button = button(mnemonic("Importera", "p"))
         self.import_button.clicked.connect(self._on_import)
         # klasslistan är datasetets egen, så rensningen står för sig själv (TASK-109)
         self.unused_classes_button = button(mnemonic("Ta bort oanvända klasser", "k"))
@@ -208,7 +208,7 @@ class DatasetView(QWidget):
         self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
         bar.addWidget(self.sort_combo)
         bar.addStretch(1)
-        self.delete_button = button(mnemonic("Ta bort markerade", "B"))
+        self.delete_button = button(mnemonic("Ta bort markerade", "o"))
         self.delete_button.clicked.connect(self._on_delete)
         bar.addWidget(self.delete_button)
         self.settings_button = settings_button(
@@ -904,7 +904,7 @@ class DatasetView(QWidget):
         """Antalet markerade bildpar; bilderna hanteras alltid i par (TASK-73)."""
         count = len(self._selected_groups())
         label = f"Ta bort markerade ({count})" if count else "Ta bort markerade"
-        self.delete_button.setText(with_hint(mnemonic(label, "B"), "Del"))
+        self.delete_button.setText(with_hint(mnemonic(label, "o"), "Del"))
         self.delete_button.setEnabled(count > 0)
 
     def _on_open_selected(self) -> None:

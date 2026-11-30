@@ -1,7 +1,7 @@
 """Enkelt och avancerat läge för hela applikationen (TASK-199).
 
 Enkelt läge är standard och visar det som används vid vanlig övervakning:
-flikarna Detektion, Annotation och Dataset, och i detektionsvyn varken
+flikarna Detektera, Markera och Bilder, och i detektionsvyn varken
 enhetsraden, resursstaplarna eller videokällornas bildfrekvens. Avancerat läge
 visar allt innehåll.
 

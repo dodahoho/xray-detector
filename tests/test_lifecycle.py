@@ -115,13 +115,16 @@ def test_the_abort_button_is_enabled_when_the_job_is_queued(window):
     assert not view.abort_button.isEnabled()
 
 
-def test_the_schedule_button_does_not_collide_with_the_dataset_tab(window):
-    """Alt+S ska bara peka ut en sak: Dataset-fliken (TASK-186)."""
+def test_the_schedule_button_does_not_collide_with_the_bilder_tab(window):
+    """Alt+S ska bara peka ut en sak: Schemalägg-knappen (TASK-186, TASK-203).
+
+    Flikraden har Alt+B för Bilder, så träningsvyns Alt+S är ledig igen.
+    """
     view = window.training_view
     view.run_combo.setCurrentIndex(view.run_combo.findData("night"))
 
-    assert "&s" not in view.start_button.text().lower()
-    assert "&s" in window.tabs.tabText(window.tabs.indexOf(window.dataset_view)).lower()
+    assert "&s" in view.start_button.text().lower()
+    assert "&s" not in window.tabs.tabText(window.tabs.indexOf(window.dataset_view)).lower()
 
 
 def test_leaving_fullscreen_restores_the_previous_state(window, monkeypatch):

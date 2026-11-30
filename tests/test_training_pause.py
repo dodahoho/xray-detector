@@ -110,7 +110,7 @@ def test_pause_stops_a_running_stream_worker(qapp, tmp_path, video_file):
 def test_training_start_and_the_detection_tab_drive_the_streams(
     qapp, config, monkeypatch
 ):
-    """Träningsstarten stänger av strömmarna och fliken Detektion tänder dem."""
+    """Träningsstarten stänger av strömmarna och fliken Detektera tänder dem."""
     from xray_detector.ui.main_window import MainWindow
 
     window = MainWindow(config)
@@ -130,7 +130,7 @@ def test_training_start_and_the_detection_tab_drive_the_streams(
     assert view.left.display.text() == S_PAUSED
 
     window.tabs.setCurrentIndex(2)
-    assert sources == [], "bara fliken Detektion ska tända strömmarna"
+    assert sources == [], "bara fliken Detektera ska tända strömmarna"
 
     window.tabs.setCurrentIndex(0)
 

@@ -238,7 +238,7 @@ class TrainingView(QWidget):
         self.overfitting_check = QCheckBox("Avbryt vid överträning")
         self.overfitting_check.setChecked(True)
         self.overfitting_check.setToolTip(
-            "Stoppar träningen med ramverkets early stopping när valvärdet inte "
+            "Stoppar träningen med ramverkets early stopping när val-värdet inte "
             "förbättrats under tio epoker"
         )
         form.addRow("Överträning:", self.overfitting_check)
@@ -274,7 +274,7 @@ class TrainingView(QWidget):
         self.ratio_spin.setSuffix(" %")
         self.ratio_spin.setValue(round(train_ratio(self.settings) * 100))
         self.ratio_spin.valueChanged.connect(self._on_ratio_changed)
-        form.addRow("Andel till train:", self.ratio_spin)
+        form.addRow("Andel till träning:", self.ratio_spin)
         hint = QLabel("Resten används till validering. Delningen sker per bildpar.")
         hint.setStyleSheet(f"color: {MUTED_TEXT};")
         hint.setWordWrap(True)
@@ -295,8 +295,8 @@ class TrainingView(QWidget):
         if self.run_combo.currentData() == "direct":
             self.start_button.setText(mnemonic("Starta träning", "R"))
         else:
-            # M, inte S: Dataset-fliken har redan Alt+S (TASK-186)
-            self.start_button.setText(mnemonic("Schemalägg träning", "M"))
+            # Alt+S är ledig i vyn: flikraden har D, M, B och T (TASK-203)
+            self.start_button.setText(mnemonic("Schemalägg träning", "S"))
 
     def _on_imgsz_changed(self, _value: int) -> None:
         """Ett eget val stannar kvar när datasetet ändras (TASK-80)."""

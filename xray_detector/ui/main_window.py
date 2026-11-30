@@ -65,17 +65,18 @@ class MainWindow(QMainWindow):
         self.training_view = TrainingView(config, self.dataset_store, self.settings)
 
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.detection_view, mnemonic("Detektion", "D"))
-        self.tabs.addTab(self.annotation_view, mnemonic("Annotation", "A"))
-        self.tabs.addTab(self.dataset_view, mnemonic("Dataset", "S"))
-        self.tabs.addTab(self.training_view, mnemonic("Träning", "T"))
+        # flikarna är verb, så flikraden säger vad fliken gör (TASK-203)
+        self.tabs.addTab(self.detection_view, mnemonic("Detektera", "D"))
+        self.tabs.addTab(self.annotation_view, mnemonic("Markera", "M"))
+        self.tabs.addTab(self.dataset_view, mnemonic("Bilder", "B"))
+        self.tabs.addTab(self.training_view, mnemonic("Träna", "T"))
         self.tabs.setTabEnabled(self._annotation_tab, False)
         self._tab_guard = False
         # fliken annoteringen öppnades från, dit Spara och Avbryt återgår (TASK-60)
         self._annotation_origin = 0
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.setCentralWidget(self.tabs)
-        # enkelt läge är standard: fliken Träning och resursraderna hör till
+        # enkelt läge är standard: fliken Träna och resursraderna hör till
         # avancerat läge, som växlas med Ctrl+T, I, C (TASK-199)
         self._advanced = load_advanced(self.settings)
         self._apply_mode()
@@ -171,15 +172,15 @@ class MainWindow(QMainWindow):
         self.showFullScreen()
 
     def _apply_mode(self) -> None:
-        """Visar det som hör till läget: fliken Träning och resursraderna (TASK-199)."""
+        """Visar det som hör till läget: fliken Träna och resursraderna (TASK-199)."""
         self.tabs.setTabVisible(self.tabs.indexOf(self.training_view), self._advanced)
         self.detection_view.set_advanced_mode(self._advanced)
 
     def set_advanced_mode(self, advanced: bool) -> None:
         """Sätter enkelt eller avancerat läge, sparar valet och säger det i statusraden.
 
-        Enkelt läge visar flikarna Detektion, Annotation och Dataset; fliken
-        Träning och detektionsvyns enhets- och resursrader hör till avancerat
+        Enkelt läge visar flikarna Detektera, Markera och Bilder; fliken
+        Träna och detektionsvyns enhets- och resursrader hör till avancerat
         läge (TASK-199).
         """
         self._advanced = advanced

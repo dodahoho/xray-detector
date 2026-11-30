@@ -81,19 +81,19 @@ def mnemonic_letter(text: str) -> str | None:
 
 def test_tab_row_shows_mnemonics(window):
     assert [window.tabs.tabText(i) for i in range(window.tabs.count())] == [
-        "&Detektion",
-        "&Annotation",
-        "Data&set",
-        "&Träning",
+        "&Detektera",
+        "&Markera",
+        "&Bilder",
+        "&Träna",
     ]
 
 
 def test_alt_letter_switches_tab(qapp, window):
-    """Alt+T når fliken Träning först i avancerat läge (TASK-199)."""
+    """Alt+T når fliken Träna först i avancerat läge (TASK-199, TASK-203)."""
     alt(qapp, window, Qt.Key.Key_T)
     assert window.tabs.currentIndex() == 0
 
-    alt(qapp, window, Qt.Key.Key_S)
+    alt(qapp, window, Qt.Key.Key_B)
     assert window.tabs.currentIndex() == 2
 
     window.set_advanced_mode(True)
@@ -105,7 +105,7 @@ def test_alt_letter_switches_tab(qapp, window):
 def test_disabled_tab_is_not_reached(qapp, window):
     assert not window.tabs.isTabEnabled(1)
 
-    alt(qapp, window, Qt.Key.Key_A)
+    alt(qapp, window, Qt.Key.Key_M)
 
     assert window.tabs.currentIndex() == 0
 
@@ -122,7 +122,7 @@ def test_button_labels_show_underline_or_hint(window):
     assert detection.right.retry_button.text() == "Försök ige&n"
     assert annotation.save_button.text() == "S&para till dataset (Enter)"
     assert annotation.cancel_button.text() == "Avbryt (Esc)"
-    assert window.dataset_view.delete_button.text() == "Ta &bort markerade (Del)"
+    assert window.dataset_view.delete_button.text() == "Ta b&ort markerade (Del)"
     assert training.start_button.text() == "Sta&rta träning"
     assert training.abort_button.text() == "Avbryt (Esc)"
     assert window.dataset_view.export_coco_button.text() == "&Exportera COCO"
@@ -164,10 +164,10 @@ def test_buttons_register_their_mnemonic(window):
         window.detection_view.left.retry_button: "Alt+G",
         window.detection_view.right.retry_button: "Alt+N",
         window.annotation_view.save_button: "Alt+P",
-        window.dataset_view.delete_button: "Alt+B",
+        window.dataset_view.delete_button: "Alt+O",
         window.dataset_view.export_coco_button: "Alt+E",
         window.dataset_view.export_yolo_button: "Alt+Y",
-        window.dataset_view.import_button: "Alt+M",
+        window.dataset_view.import_button: "Alt+P",
         window.dataset_view.variation_button: "Alt+U",
         window.dataset_view.reset_button: "Alt+R",
         window.training_view.start_button: "Alt+R",
@@ -212,7 +212,7 @@ def test_alt_letter_deletes_in_dataset_view(qapp, window, monkeypatch):
     window.tabs.setCurrentIndex(2)
     qapp.processEvents()
 
-    alt(qapp, window, Qt.Key.Key_B)
+    alt(qapp, window, Qt.Key.Key_O)
 
     assert asked and "Ta bort" in asked[0]
 
