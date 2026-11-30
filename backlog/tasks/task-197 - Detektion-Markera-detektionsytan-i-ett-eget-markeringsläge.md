@@ -1,7 +1,7 @@
 ---
 id: TASK-197
 title: Detektion - Markera detektionsytan i ett eget markeringsläge
-status: In Progress
+status: Done
 assignee:
   - '@vibe'
 created_date: '2026-11-30T07:37:00Z'
@@ -27,22 +27,22 @@ TASK-195 gjorde detektionsytan flyttbar och storleksändringsbar direkt i videob
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Knappen Markera i videokälla (tidigare Rita i bilden) stänger dialogen och sätter videokällan i markeringsläge, där en ny rektangel kan ritas, flyttas med ett drag inuti den och storleksändras med handtagen
-- [ ] #2 Knappen Spara markering syns bara i markeringsläget och stänger det, varefter inställningarna öppnas igen med de nya värdena
-- [ ] #3 En ritad eller ändrad rektangel lämnar inte markeringsläget, så flera justeringar kan göras innan markeringen sparas
-- [ ] #4 Med Samma yta för båda videokällorna ikryssad kopieras ändringar från den ena videokällan till den andra; utan kryssrutan ändras varje videokälla för sig
-- [ ] #5 I den vanliga detektionsvyn går ytan inte att flytta eller storleksändra och den ritas som en fast ram utan handtag
-- [ ] #6 Texterna i inställningsdialogen säger videokälla: Samma yta för båda videokällorna, Båda källorna, Vänster, Höger och Ingen videokälla vald
-- [ ] #7 Enhetstester verifierar markeringsläget, Spara markering, den delade respektive separata kopieringen, den låsta vyn och de nya texterna
+- [x] #1 Knappen Markera i videokälla (tidigare Rita i bilden) stänger dialogen och sätter videokällan i markeringsläge, där en ny rektangel kan ritas, flyttas med ett drag inuti den och storleksändras med handtagen
+- [x] #2 Knappen Spara markering syns bara i markeringsläget och stänger det, varefter inställningarna öppnas igen med de nya värdena
+- [x] #3 En ritad eller ändrad rektangel lämnar inte markeringsläget, så flera justeringar kan göras innan markeringen sparas
+- [x] #4 Med Samma yta för båda videokällorna ikryssad kopieras ändringar från den ena videokällan till den andra; utan kryssrutan ändras varje videokälla för sig
+- [x] #5 I den vanliga detektionsvyn går ytan inte att flytta eller storleksändra och den ritas som en fast ram utan handtag
+- [x] #6 Texterna i inställningsdialogen säger videokälla: Samma yta för båda videokällorna, Båda källorna, Vänster, Höger och Ingen videokälla vald
+- [x] #7 Enhetstester verifierar markeringsläget, Spara markering, den delade respektive separata kopieringen, den låsta vyn och de nya texterna
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Task description completed
-- [ ] #2 Code reviewed for quality, simplicity, and maintainability
-- [ ] #3 All tests pass
-- [ ] #4 Documentation updated
-- [ ] #5 Code committed
+- [x] #1 Task description completed
+- [x] #2 Code reviewed for quality, simplicity, and maintainability
+- [x] #3 All tests pass
+- [x] #4 Documentation updated
+- [x] #5 Code committed
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -63,3 +63,9 @@ Markeringsläget är nu en egen session. VideoDisplay ändrar bara ytan när _ma
 
 Oberoende granskning av flödet gav ett fel: var en panel maximerad låg den andra panelens Spara markering i en rad som inte syns, och gick det fortfarande att välja den dolda videokällan i inställningarna hamnade man i markeringsläget utan synlig väg ut. Rättning: _pick_region kallar panels.restore() när den valda panelen är explicit gömd (panel.isHidden()), så båda källorna syns och knappen går att nå; är panelen redan synlig rörs layouten inte, så en maximerad vy ligger kvar. Två nya tester: test_marking_a_hidden_video_source_shows_both_again och test_marking_a_maximized_video_source_keeps_it_maximized; båda faller om villkoret respektive restore() tas bort. Granskaren verifierade också invarianten "synlig panel i markeringsläge ⇒ knappen syns" med 120 slumpade handlingar, att en misslyckad markering (panel utan bild) inte rör en maximerad layout, och att bildrektangeln blir rätt efter restore(). Slutläge: 59 tester i tests/test_detection_region.py (15 nya), hela sviten 1225 passed, 1 skipped, ruff check rent. Kvar: ett upplösningsbyte mitt i ett drag låter förhandsvisningen hoppa en gång, eftersom dragläget behåller sin förskjutning; resultatet klipps fortfarande mot bilden.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Detektionsytan markeras nu i en egen session i stället för direkt i den vanliga detektionsvyn. Knappen Markera i videokälla (tidigare Rita i bilden) stänger dialogen och sätter videokällan i markeringsläge, där ett drag utanför ytan ritar en ny rektangel, ett drag inuti ytan flyttar den och handtagen i hörn och kanter ändrar storlek. En ritad eller ändrad rektangel stannar i läget, så ytan kan justeras i flera steg innan Spara markering, som syns i videofönstrets rad så länge läget är på, stänger det och tar tillbaka inställningarna med de nya värdena ifyllda. Med Samma yta för båda videokällorna ikryssad kopieras varje ändring till den andra videokällan, annars ändras bara den egna. Utanför läget ritas ytan som ett fast streck utan handtag och går inte att flytta eller storleksändra, så ett drag i den vanliga detektionsvyn aldrig ändrar något. En videokälla som göms av en maximering visas igen när man markerar i den, så Spara markering går att nå. Texterna i dialogen säger videokälla: Markera i videokälla, Samma yta för båda videokällorna, Båda källorna, Vänster, Höger och Ingen videokälla vald; dokumentationen beskriver det nya flödet. Verifierat med 59 tester i tests/test_detection_region.py (15 nya, som faller om respektive beteende tas bort), hela sviten 1225 passed, 1 skipped, ruff check, en manuell QTest-körning av hela kedjan markera -> rita -> flytta -> Spara markering -> låst vy, skärmbilder av båda lägena, och en oberoende granskning som hittade ett fel (maximerad panel) som rättats och verifierats. Kvarvarande risk: ett upplösningsbyte mitt i ett drag låter förhandsvisningen hoppa en gång, eftersom dragläget behåller sin förskjutning; resultatet klipps fortfarande mot bilden.
+<!-- SECTION:FINAL_SUMMARY:END -->
