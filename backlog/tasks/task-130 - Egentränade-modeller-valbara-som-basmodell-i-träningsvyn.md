@@ -18,7 +18,7 @@ modified_files:
   - tests/test_training_params.py
 priority: high
 type: bug
-ordinal: 335000
+ordinal: 700000
 ---
 
 ## Description

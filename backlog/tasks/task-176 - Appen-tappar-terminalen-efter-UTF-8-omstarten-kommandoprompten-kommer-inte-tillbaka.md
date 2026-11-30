@@ -14,7 +14,7 @@ modified_files:
   - tests/test_utf8_mode.py
   - docs/arkitektur.md
 type: bug
-ordinal: 468000
+ordinal: 660000
 ---
 
 ## Description

@@ -14,7 +14,7 @@ modified_files:
   - tests/test_video_file_sync.py
   - docs/beteende.md
 type: enhancement
-ordinal: 463000
+ordinal: 665000
 ---
 
 ## Description

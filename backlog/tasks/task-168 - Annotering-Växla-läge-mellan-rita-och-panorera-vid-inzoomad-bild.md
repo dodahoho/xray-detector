@@ -15,7 +15,7 @@ modified_files:
   - tests/test_annotation_pan.py
   - docs/beteende.md
 type: feature
-ordinal: 304000
+ordinal: 668000
 ---
 
 ## Description

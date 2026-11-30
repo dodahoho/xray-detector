@@ -15,7 +15,7 @@ references:
   - tests/test_detection_region.py
 priority: medium
 type: feature
-ordinal: 484000
+ordinal: 642000
 ---
 
 ## Description

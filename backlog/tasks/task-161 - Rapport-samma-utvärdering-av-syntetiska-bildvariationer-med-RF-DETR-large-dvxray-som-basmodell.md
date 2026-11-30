@@ -16,7 +16,7 @@ references:
   - docs/rapporter/bildvariationer.md
 priority: medium
 type: docs
-ordinal: 310000
+ordinal: 675000
 ---
 
 ## Description

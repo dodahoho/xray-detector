@@ -15,7 +15,7 @@ references:
   - review_vibe_deepseek41_flash.md
 priority: medium
 type: enhancement
-ordinal: 329000
+ordinal: 694000
 ---
 
 ## Description

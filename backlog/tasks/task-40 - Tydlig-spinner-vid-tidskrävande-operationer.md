@@ -43,7 +43,7 @@ modified_files:
   - groma/systems/xray-detector/containers/gui-app/components/annotation-view.md
 priority: medium
 type: enhancement
-ordinal: 428000
+ordinal: 793000
 ---
 
 ## Description

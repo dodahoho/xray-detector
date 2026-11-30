@@ -29,7 +29,7 @@ modified_files:
   - tests/test_colors.py
 priority: medium
 type: enhancement
-ordinal: 326000
+ordinal: 691000
 ---
 
 ## Description

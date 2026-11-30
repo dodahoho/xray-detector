@@ -19,7 +19,7 @@ modified_files:
   - tests/test_gui_smoke.py
 priority: high
 type: bug
-ordinal: 343000
+ordinal: 708000
 ---
 
 ## Description

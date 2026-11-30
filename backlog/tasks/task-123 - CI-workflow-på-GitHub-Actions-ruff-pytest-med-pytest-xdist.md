@@ -21,7 +21,7 @@ modified_files:
   - .github/workflows/ci.yml
 priority: high
 type: chore
-ordinal: 342000
+ordinal: 707000
 ---
 
 ## Description

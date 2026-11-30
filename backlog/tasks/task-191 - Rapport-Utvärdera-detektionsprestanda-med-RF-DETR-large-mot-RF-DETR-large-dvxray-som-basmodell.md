@@ -18,7 +18,7 @@ documentation:
   - docs/rapporter/bildvariationer-rfdetr.md
 priority: medium
 type: docs
-ordinal: 469000
+ordinal: 659000
 ---
 
 ## Description

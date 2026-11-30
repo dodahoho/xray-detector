@@ -17,7 +17,7 @@ references:
   - xray_detector/ui/annotation_view.py
 priority: low
 type: enhancement
-ordinal: 480000
+ordinal: 646000
 ---
 
 ## Description

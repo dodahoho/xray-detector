@@ -20,7 +20,7 @@ references:
   - xray_detector/infrastructure/dataset_store/pending.py
 priority: medium
 type: bug
-ordinal: 476000
+ordinal: 650000
 ---
 
 ## Description

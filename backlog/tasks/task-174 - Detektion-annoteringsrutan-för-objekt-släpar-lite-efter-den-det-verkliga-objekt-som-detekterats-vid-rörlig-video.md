@@ -16,7 +16,7 @@ modified_files:
   - tests/test_stream_worker.py
   - docs/beteende.md
 type: enhancement
-ordinal: 466000
+ordinal: 662000
 ---
 
 ## Description

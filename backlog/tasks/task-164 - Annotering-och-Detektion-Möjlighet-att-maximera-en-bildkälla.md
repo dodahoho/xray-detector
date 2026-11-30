@@ -21,7 +21,7 @@ modified_files:
   - tests/test_panel_split.py
   - docs/beteende.md
 type: feature
-ordinal: 307000
+ordinal: 671000
 ---
 
 ## Description

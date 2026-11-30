@@ -16,7 +16,7 @@ references:
   - tests/test_evaluation.py
 priority: high
 type: bug
-ordinal: 469000
+ordinal: 657000
 ---
 
 ## Description

@@ -25,7 +25,7 @@ modified_files:
   - tests/test_sample_video.py
   - README.md
   - groma/systems/xray-detector/containers/gui-app/components/video-settings.md
-ordinal: 429000
+ordinal: 794000
 ---
 
 ## Description

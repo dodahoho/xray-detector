@@ -20,7 +20,7 @@ modified_files:
   - tests/test_sample_video.py
 priority: high
 type: bug
-ordinal: 445000
+ordinal: 810000
 ---
 
 ## Description

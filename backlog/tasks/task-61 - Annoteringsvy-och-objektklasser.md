@@ -19,7 +19,7 @@ modified_files:
   - tests/test_rfdetr.py
   - README.md
 type: enhancement
-ordinal: 407000
+ordinal: 772000
 ---
 
 ## Description

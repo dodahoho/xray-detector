@@ -16,7 +16,7 @@ references:
   - xray_detector/application/app_config.py
 priority: medium
 type: bug
-ordinal: 477000
+ordinal: 649000
 ---
 
 ## Description

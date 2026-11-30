@@ -14,7 +14,7 @@ references:
   - xray_detector/ui/evaluation_dialog.py
 priority: high
 type: bug
-ordinal: 473000
+ordinal: 653000
 ---
 
 ## Description

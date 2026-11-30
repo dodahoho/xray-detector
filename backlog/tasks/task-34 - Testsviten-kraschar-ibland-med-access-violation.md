@@ -14,7 +14,7 @@ references:
   - tests/test_resources.py
 priority: medium
 type: bug
-ordinal: 434000
+ordinal: 799000
 ---
 
 ## Description

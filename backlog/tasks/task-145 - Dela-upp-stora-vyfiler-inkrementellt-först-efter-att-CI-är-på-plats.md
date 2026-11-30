@@ -39,7 +39,7 @@ modified_files:
   - tests/test_video_modes.py
 priority: medium
 type: enhancement
-ordinal: 332000
+ordinal: 697000
 ---
 
 ## Description

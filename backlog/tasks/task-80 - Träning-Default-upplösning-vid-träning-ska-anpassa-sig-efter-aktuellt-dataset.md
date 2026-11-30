@@ -19,7 +19,7 @@ modified_files:
   - tests/test_training_imgsz.py
   - README.md
 type: feature
-ordinal: 388000
+ordinal: 753000
 ---
 
 ## Description

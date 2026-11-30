@@ -22,7 +22,7 @@ modified_files:
   - tests/test_training_worker.py
 priority: high
 type: enhancement
-ordinal: 459000
+ordinal: 824000
 ---
 
 ## Description

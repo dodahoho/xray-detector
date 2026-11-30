@@ -18,7 +18,7 @@ modified_files:
   - tests/test_reconnect.py
 priority: medium
 type: enhancement
-ordinal: 451000
+ordinal: 816000
 ---
 
 ## Description

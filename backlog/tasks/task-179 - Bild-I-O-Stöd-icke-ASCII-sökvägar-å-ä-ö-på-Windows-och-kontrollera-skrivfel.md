@@ -17,7 +17,7 @@ references:
   - xray_detector/application/evaluation.py
 priority: high
 type: bug
-ordinal: 471000
+ordinal: 655000
 ---
 
 ## Description

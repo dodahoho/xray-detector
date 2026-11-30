@@ -18,7 +18,7 @@ references:
   - xray_detector/ui/settings_dialog.py
 priority: medium
 type: bug
-ordinal: 478000
+ordinal: 648000
 ---
 
 ## Description

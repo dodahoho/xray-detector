@@ -18,7 +18,7 @@ references:
   - xray_detector/ui/training_view.py
 priority: high
 type: bug
-ordinal: 474000
+ordinal: 652000
 ---
 
 ## Description

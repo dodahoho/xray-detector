@@ -18,7 +18,7 @@ modified_files:
   - tests/test_annotation_ux.py
 priority: medium
 type: enhancement
-ordinal: 448000
+ordinal: 813000
 ---
 
 ## Description

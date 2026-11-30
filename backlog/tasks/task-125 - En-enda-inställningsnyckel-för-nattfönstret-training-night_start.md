@@ -21,7 +21,7 @@ modified_files:
   - tests/test_settings_dialog.py
 priority: high
 type: bug
-ordinal: 344000
+ordinal: 709000
 ---
 
 ## Description

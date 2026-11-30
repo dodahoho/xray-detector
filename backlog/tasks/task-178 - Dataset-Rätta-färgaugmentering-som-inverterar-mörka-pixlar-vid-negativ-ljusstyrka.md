@@ -13,7 +13,7 @@ references:
   - xray_detector/infrastructure/dataset_store/augment.py
 priority: high
 type: bug
-ordinal: 470000
+ordinal: 656000
 ---
 
 ## Description

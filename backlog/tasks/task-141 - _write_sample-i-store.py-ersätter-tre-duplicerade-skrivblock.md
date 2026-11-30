@@ -16,7 +16,7 @@ modified_files:
   - xray_detector/infrastructure/dataset_store/store.py
 priority: medium
 type: enhancement
-ordinal: 328000
+ordinal: 693000
 ---
 
 ## Description

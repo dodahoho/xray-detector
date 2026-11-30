@@ -13,7 +13,7 @@ modified_files:
   - tests/test_class_filter.py
   - README.md
 type: bug
-ordinal: 393000
+ordinal: 758000
 ---
 
 ## Description

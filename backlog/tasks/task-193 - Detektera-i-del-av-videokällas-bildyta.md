@@ -17,7 +17,7 @@ modified_files:
   - tests/test_detection_region.py
   - docs/beteende.md
 type: feature
-ordinal: 482000
+ordinal: 644000
 ---
 
 ## Description

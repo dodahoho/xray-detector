@@ -12,7 +12,7 @@ modified_files:
   - tests/test_app_shutdown.py
   - docs/arkitektur.md
 type: bug
-ordinal: 467000
+ordinal: 661000
 ---
 
 ## Description

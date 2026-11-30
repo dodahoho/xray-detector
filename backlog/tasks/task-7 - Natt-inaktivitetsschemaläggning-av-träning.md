@@ -20,7 +20,7 @@ modified_files:
   - tests/test_training_scheduler.py
 priority: medium
 type: feature
-ordinal: 460000
+ordinal: 825000
 ---
 
 ## Description

@@ -23,7 +23,7 @@ modified_files:
   - runs/detect/runs/probe/results.csv
 priority: medium
 type: chore
-ordinal: 340000
+ordinal: 705000
 ---
 
 ## Description

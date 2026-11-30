@@ -19,7 +19,7 @@ modified_files:
   - >-
     groma/systems/xray-detector/containers/training-process/components/overfitting.md
 type: enhancement
-ordinal: 350000
+ordinal: 715000
 ---
 
 ## Description

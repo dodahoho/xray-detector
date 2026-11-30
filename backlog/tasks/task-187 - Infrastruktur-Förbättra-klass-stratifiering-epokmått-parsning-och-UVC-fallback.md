@@ -18,7 +18,7 @@ references:
   - xray_detector/infrastructure/video/source.py
 priority: low
 type: enhancement
-ordinal: 479000
+ordinal: 647000
 ---
 
 ## Description

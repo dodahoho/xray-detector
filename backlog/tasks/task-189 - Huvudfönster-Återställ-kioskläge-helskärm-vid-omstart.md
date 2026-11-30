@@ -12,7 +12,7 @@ references:
   - xray_detector/ui/main_window.py
 priority: medium
 type: bug
-ordinal: 481000
+ordinal: 645000
 ---
 
 ## Description

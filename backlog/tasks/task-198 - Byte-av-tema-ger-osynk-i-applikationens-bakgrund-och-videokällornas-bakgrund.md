@@ -13,7 +13,7 @@ modified_files:
   - docs/beteende.md
   - groma/systems/xray-detector/containers/gui-app/components/stream-panel.md
 type: bug
-ordinal: 487000
+ordinal: 243000
 ---
 
 ## Description

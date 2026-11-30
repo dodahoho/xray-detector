@@ -12,7 +12,7 @@ modified_files:
   - tests/test_class_filter.py
   - README.md
 type: enhancement
-ordinal: 391000
+ordinal: 756000
 ---
 
 ## Description

@@ -21,7 +21,7 @@ modified_files:
   - docs/beteende.md
 priority: medium
 type: feature
-ordinal: 483000
+ordinal: 643000
 ---
 
 ## Description

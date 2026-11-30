@@ -20,7 +20,7 @@ documentation:
   - docs/rapporter/upplosning-rfdetr.md
 priority: medium
 type: docs
-ordinal: 470000
+ordinal: 658000
 ---
 
 ## Description

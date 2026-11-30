@@ -18,7 +18,7 @@ modified_files:
   - tests/test_crash_dialog.py
 priority: low
 type: enhancement
-ordinal: 450000
+ordinal: 815000
 ---
 
 ## Description

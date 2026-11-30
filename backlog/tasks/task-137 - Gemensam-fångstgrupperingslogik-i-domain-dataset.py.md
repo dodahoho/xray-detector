@@ -23,7 +23,7 @@ modified_files:
   - tests/test_dataset_store.py
 priority: medium
 type: enhancement
-ordinal: 324000
+ordinal: 689000
 ---
 
 ## Description

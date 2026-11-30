@@ -15,7 +15,7 @@ modified_files:
   - xray_detector/ui/training_view.py
   - tests/test_training_history.py
 type: feature
-ordinal: 409000
+ordinal: 774000
 ---
 
 ## Description

@@ -24,7 +24,7 @@ modified_files:
   - tests/test_rfdetr.py
 priority: medium
 type: feature
-ordinal: 454000
+ordinal: 819000
 ---
 
 ## Description

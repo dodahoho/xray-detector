@@ -15,7 +15,7 @@ references:
   - xray_detector/ui/stream_panel.py
 priority: high
 type: bug
-ordinal: 472000
+ordinal: 654000
 ---
 
 ## Description

@@ -22,7 +22,7 @@ modified_files:
   - tests/test_model_settings.py
 priority: high
 type: bug
-ordinal: 334000
+ordinal: 699000
 ---
 
 ## Description

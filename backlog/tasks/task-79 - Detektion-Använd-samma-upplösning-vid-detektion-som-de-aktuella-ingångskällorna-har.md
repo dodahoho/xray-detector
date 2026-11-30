@@ -17,7 +17,7 @@ modified_files:
   - tests/test_inference_resolution.py
   - README.md
 type: enhancement
-ordinal: 389000
+ordinal: 754000
 ---
 
 ## Description
