@@ -194,14 +194,15 @@ def test_drag_in_the_image_marks_the_region(qapp, settings):
     qapp.processEvents()
     assert panel.display.image_rect() == QRect(0, 0, 256, 192)
 
-    panel.start_region_selection()
-    assert panel.display.is_selecting()
+    panel.start_region_marking()
+    assert panel.display.is_marking()
     # bilden är 64x48 i 256x192: skalan är 4, så rutan blir 16x12 bildpixlar
     _drag(panel.display, 64, 48, 128, 96)
     qapp.processEvents()
 
     assert panel.region == Region(16, 12, 16, 12)
-    assert not panel.display.is_selecting()
+    # markeringen ligger kvar, så ytan kan justeras innan den sparas (TASK-197)
+    assert panel.display.is_marking()
 
 
 def test_a_click_does_not_mark_a_region(qapp, settings):
@@ -214,7 +215,7 @@ def test_a_click_does_not_mark_a_region(qapp, settings):
     )
     qapp.processEvents()
 
-    panel.start_region_selection()
+    panel.start_region_marking()
     _drag(panel.display, 64, 48, 64, 48)
 
     assert panel.region is None
@@ -352,7 +353,7 @@ def test_new_stream_gets_the_panel_region(qapp, config, settings, monkeypatch, t
     assert calls == [("left", Region(4, 4, 20, 20))]
 
 
-def _panel_with_region(qapp, settings, region, fill=120):
+def _panel_with_region(qapp, settings, region, fill=120, marking=True):
     """En panel som visar en 64x48-bild i 256x192, med ytan redan satt."""
     panel = StreamPanel("left", [], settings)
     panel.display.setFixedSize(256, 192)
@@ -363,6 +364,9 @@ def _panel_with_region(qapp, settings, region, fill=120):
     qapp.processEvents()
     panel.set_region(region)
     qapp.processEvents()
+    if marking:
+        panel.start_region_marking()
+        qapp.processEvents()
     return panel
 
 
@@ -488,28 +492,36 @@ def test_the_pointer_shows_what_a_drag_does(qapp, settings):
     assert display.cursor().shape() == Qt.CursorShape.SizeHorCursor
     _hover(display, 95, 95)
     assert display.cursor().shape() == Qt.CursorShape.SizeVerCursor
-    _hover(display, 10, 10)
+    # utanför bilden finns inget att rita eller greppa
+    _hover(display, -10, -10)
     assert display.cursor().shape() == Qt.CursorShape.ArrowCursor
 
 
-def test_the_pointer_draws_in_selection_mode(qapp, settings):
+def test_the_pointer_does_nothing_in_the_normal_view(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12), marking=False)
+
+    _hover(panel.display, 96, 72)
+    assert panel.display.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_the_pointer_offers_a_new_rectangle_in_marking_mode(qapp, settings):
     panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
 
-    panel.start_region_selection()
-    _hover(panel.display, 96, 72)
+    # utanför ytan ritar ett drag en ny rektangel
+    _hover(panel.display, 10, 10)
     assert panel.display.cursor().shape() == Qt.CursorShape.CrossCursor
 
 
-def test_selection_mode_draws_a_new_region_over_the_old_one(qapp, settings):
-    panel = _panel_with_region(qapp, settings, Region(0, 0, 64, 48))
+def test_a_drag_outside_the_region_draws_a_new_one(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(40, 30, 16, 12))
 
-    panel.start_region_selection()
-    _drag(panel.display, 64, 48, 128, 96)
+    # 10,10 ligger utanför ytan (som börjar på 160,120) och ett drag där
+    # ritar en ny rektangel i stället för att flytta den gamla
+    _drag(panel.display, 10, 10, 60, 40)
     qapp.processEvents()
 
-    # ett drag hade flyttat hela bildens yta, men markeringsläget ritar nytt
-    assert panel.region == Region(16, 12, 16, 12)
-    assert not panel.display.is_selecting()
+    assert panel.region == Region(2, 2, 13, 8)
+    assert panel.display.is_marking()
 
 
 def test_the_region_draws_handles_in_the_corners_and_edges(qapp, settings):
@@ -528,8 +540,8 @@ def test_the_region_draws_handles_in_the_corners_and_edges(qapp, settings):
     assert color(95, 71) != handle
 
 
-def test_the_handles_are_hidden_in_selection_mode(qapp, settings):
-    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+def test_the_handles_are_only_drawn_in_marking_mode(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12), marking=False)
     handle = (77, 163, 255)  # SELECTED_BORDER
 
     def color():
@@ -538,8 +550,11 @@ def test_the_handles_are_hidden_in_selection_mode(qapp, settings):
         # inne i handtaget på överkanten, ovanför ramen och innanför ramen
         return image.pixelColor(int(95 * ratio), int(45 * ratio)).getRgb()[:3]
 
+    # den vanliga detektionsvyn visar bara en fast ram
+    assert color() != handle
+    panel.start_region_marking()
     assert color() == handle
-    panel.start_region_selection()
+    panel.stop_region_marking()
     assert color() != handle
 
 
@@ -568,13 +583,82 @@ def test_a_region_smaller_than_a_screen_pixel_is_still_drawn(qapp, settings):
 
 def test_a_panel_without_a_picture_cannot_adjust_the_region(qapp, settings):
     panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12))
+    assert panel.save_marking_button.isVisibleTo(panel)
 
     panel.show_paused()
     qapp.processEvents()
-    # utan bild finns ingen yta att greppa, inte ens i widgetens hörn
+    # utan bild tar markeringen slut, så ingen yta kan greppas
+    assert not panel.is_marking_region()
+    assert not panel.save_marking_button.isVisibleTo(panel)
     _drag(panel.display, 4, 4, 128, 96)
 
     assert panel.region == Region(16, 12, 16, 12)
+
+
+def test_the_normal_view_does_not_change_the_region(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12), marking=False)
+    changes = []
+    panel.region_changed.connect(lambda source_id, region: changes.append(region))
+
+    # utan markeringsläge ritar ett drag varken ny yta eller flyttar den gamla
+    _drag(panel.display, 96, 72, 128, 96)
+    _drag(panel.display, 10, 10, 60, 40)
+    qapp.processEvents()
+
+    assert panel.region == Region(16, 12, 16, 12)
+    assert changes == []
+
+
+def test_the_save_button_is_only_shown_in_marking_mode(qapp, settings):
+    panel = _panel_with_region(qapp, settings, Region(16, 12, 16, 12), marking=False)
+
+    assert not panel.save_marking_button.isVisibleTo(panel)
+    assert panel.save_marking_button.text() == "Spara markering"
+
+    panel.start_region_marking()
+    assert panel.save_marking_button.isVisibleTo(panel)
+
+    panel.stop_region_marking()
+    assert not panel.save_marking_button.isVisibleTo(panel)
+
+
+def test_shared_marking_is_copied_to_the_other_source(qapp, config, settings):
+    view = _view_with_two_panels(qapp, config, settings)
+    view._set_region_shared(True)
+    view.left.set_region(Region(16, 12, 16, 12))
+    view.left.start_region_marking()
+
+    _drag(view.left.display, 96, 72, 128, 96)
+    qapp.processEvents()
+
+    assert view.left.region == Region(24, 18, 16, 12)
+    assert view.right.region == Region(24, 18, 16, 12)
+
+
+def test_unshared_marking_changes_only_that_source(qapp, config, settings):
+    view = _view_with_two_panels(qapp, config, settings)
+    view._set_region_shared(False)
+    view.left.set_region(Region(16, 12, 16, 12))
+    view.right.set_region(Region(1, 1, 10, 10))
+    view.left.start_region_marking()
+
+    _drag(view.left.display, 96, 72, 128, 96)
+    qapp.processEvents()
+
+    assert view.left.region == Region(24, 18, 16, 12)
+    assert view.right.region == Region(1, 1, 10, 10)
+
+
+def _view_with_two_panels(qapp, config, settings):
+    """Detektionsvy med en 64x48-bild i båda panelerna, i 256x192."""
+    view = DetectionView(config, settings)
+    for panel in (view.left, view.right):
+        panel.display.setFixedSize(256, 192)
+        panel.show_frame(
+            StreamFrame(panel.source_id, synthetic_frame(width=64, height=48), [], "kamera")
+        )
+    qapp.processEvents()
+    return view
 
 
 def test_a_moved_region_is_saved_and_reaches_both_panels(qapp, config, settings):
@@ -587,6 +671,7 @@ def test_a_moved_region_is_saved_and_reaches_both_panels(qapp, config, settings)
     qapp.processEvents()
     view.left.set_region(Region(16, 12, 16, 12))
     qapp.processEvents()
+    view.left.start_region_marking()
     calls = []
     view.camera_service.set_region = lambda source_id, region: calls.append(
         (source_id, region)
@@ -642,6 +727,15 @@ def test_region_section_shows_the_saved_region(qapp):
     assert section.clear_buttons["right"].isEnabled()
 
 
+def test_region_section_uses_the_video_source_wording(qapp):
+    section, _calls = _section(qapp)
+
+    assert section.pick_buttons["left"].text() == "Markera i videokälla"
+    assert section.shared_box.text() == "Samma yta för båda videokällorna"
+    assert section.titles["left"].text() == "<b>Vänster</b>"
+    assert section.titles["right"].text() == "<b>Höger</b>"
+
+
 def test_region_field_change_applies_the_region(qapp):
     section, calls = _section(qapp)
 
@@ -672,7 +766,7 @@ def test_region_section_shared_uses_one_row(qapp):
 
     assert section.groups["left"].isVisibleTo(section)
     assert not section.groups["right"].isVisibleTo(section)
-    assert section.titles["left"].text() == "<b>Båda bilderna</b>"
+    assert section.titles["left"].text() == "<b>Båda källorna</b>"
     assert _region_values(section, "left") == (4, 6, 20, 10)
 
 
@@ -704,7 +798,7 @@ def test_region_section_clear_button_removes_the_region(qapp):
     assert not section.clear_buttons["left"].isEnabled()
 
 
-def test_pick_region_opens_the_dialog_again_when_drawn(qapp, config, settings, monkeypatch):
+def test_save_marking_returns_to_the_settings_dialog(qapp, config, settings, monkeypatch):
     view = DetectionView(config, settings)
     view.left.display.setFixedSize(256, 192)
     view.left.show_frame(
@@ -717,16 +811,59 @@ def test_pick_region_opens_the_dialog_again_when_drawn(qapp, config, settings, m
     view.error_occurred.connect(messages.append)
 
     assert view._pick_region("left")
-    assert view.left.is_selecting_region()
-    assert messages == ["Dra i bilden för att markera detektionsytan"]
+    assert view.left.is_marking_region()
+    assert messages == [
+        "Markera detektionsytan i videokällan och tryck Spara markering när du är klar"
+    ]
 
     _drag(view.left.display, 64, 48, 128, 96)
     qapp.processEvents()
 
+    # ytan sparas på en gång men läget ligger kvar tills markeringen sparas
     assert view.left.region == Region(16, 12, 16, 12)
-    assert not view.left.is_selecting_region()
-    assert view._pending_pick is None
+    assert view.left.is_marking_region()
+    assert reopened == []
+
+    view.left.save_marking_button.click()
+    qapp.processEvents()
+
+    assert not view.left.is_marking_region()
     assert reopened == [True]
+
+
+def test_marking_a_hidden_video_source_shows_both_again(qapp, config, settings):
+    view = _view_with_two_panels(qapp, config, settings)
+    view.show()
+    qapp.processEvents()
+    view.panels.maximize(0)
+    qapp.processEvents()
+    assert not view.right.isVisible()
+
+    assert view._pick_region("right")
+    qapp.processEvents()
+
+    # Spara markering sitter i panelens rad, så båda källorna måste synas
+    assert view.panels.maximized() is None
+    assert view.right.isVisible()
+    assert view.right.is_marking_region()
+    assert view.right.save_marking_button.isVisible()
+    view.close()
+
+
+def test_marking_a_maximized_video_source_keeps_it_maximized(qapp, config, settings):
+    view = _view_with_two_panels(qapp, config, settings)
+    view.show()
+    qapp.processEvents()
+    view.panels.maximize(0)
+    qapp.processEvents()
+
+    assert view._pick_region("left")
+    qapp.processEvents()
+
+    # källan syns redan, så layouten ska vara kvar som den var
+    assert view.panels.maximized() == 0
+    assert view.left.save_marking_button.isVisible()
+    view.close()
 
 
 def test_shared_region_applies_to_both_panels(qapp, config, settings):
@@ -763,7 +900,7 @@ def test_region_section_without_a_frame_disables_the_fields(qapp):
 
     assert not section.fields["left"]["x"].isEnabled()
     assert not section.pick_buttons["left"].isEnabled()
-    assert section.hints["left"].text() == "Ingen bildkälla vald"
+    assert section.hints["left"].text() == "Ingen videokälla vald"
 
 
 def test_pick_button_closes_the_dialog(qapp):
@@ -788,16 +925,16 @@ def test_pick_button_closes_the_dialog(qapp):
     assert not isValid(dialog)
 
 
-def test_opening_settings_cancels_a_pending_pick(qapp, config, settings):
+def test_opening_the_settings_leaves_the_marking_mode(qapp, config, settings):
     view = DetectionView(config, settings)
     view.left.show_frame(
         StreamFrame("left", synthetic_frame(width=64, height=48), [], "kamera")
     )
 
     assert view._pick_region("left")
-    assert view.left.is_selecting_region()
+    assert view.left.is_marking_region()
 
-    view._cancel_region_pick()
+    view._stop_marking()
 
-    assert not view.left.is_selecting_region()
-    assert view._pending_pick is None
+    assert not view.left.is_marking_region()
+    assert not view.left.save_marking_button.isVisibleTo(view.left)

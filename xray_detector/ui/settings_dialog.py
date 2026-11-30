@@ -57,7 +57,7 @@ TRAIN_RATIO_DEFAULT = 80
 AUGMENTATION_KEY = "training/augmentation"
 CLASS_COLUMNS = 5
 CLASS_LIST_MAX_HEIGHT = 420
-REGION_LABELS = {"left": "Vänster bild", "right": "Höger bild"}
+REGION_LABELS = {"left": "Vänster", "right": "Höger"}
 REGION_FIELDS = (
     ("x", "X (px)"),
     ("y", "Y (px)"),
@@ -65,8 +65,8 @@ REGION_FIELDS = (
     ("height", "Höjd (px)"),
 )
 REGION_FIELD_MAX = 16384
-SHARED_REGION_LABEL = "Samma yta för båda bildkällorna"
-S_RECORD_REGION = "Rita i bilden"
+SHARED_REGION_LABEL = "Samma yta för båda videokällorna"
+S_MARK_REGION = "Markera i videokälla"
 S_CLEAR_REGION = "Rensa yta"
 
 
@@ -379,14 +379,14 @@ class BadgeSection(FormCard):
 
 
 class RegionSection(FormCard):
-    """Detektionsytan per bildkälla, i bildens pixlar (TASK-194).
+    """Detektionsytan per videokälla, i bildens pixlar (TASK-194, TASK-197).
 
     Fälten anger ytans övre vänstra hörn och storlek. Kryssrutan ger båda
-    bildkällorna exakt samma värden; utan den ställs varje bildkälla in för
-    sig. Rita i bilden stänger dialogen och sätter panelen i markeringsläge,
-    och vyn öppnar dialogen igen när rektangeln är ritad, så fälten visar den
-    ritade ytan. En yta som redan finns går också att flytta och storleksändra
-    direkt i bilden (TASK-195). Ändringar sparas direkt, som klassmärket.
+    videokällorna exakt samma värden; utan den ställs varje videokälla in för
+    sig. Markera i videokälla stänger dialogen och sätter panelen i
+    markeringsläge, där ytan ritas, flyttas och storleksändras; Spara
+    markering i videofönstret stänger läget och vyn öppnar dialogen igen, så
+    fälten visar den markerade ytan. Ändringar sparas direkt, som klassmärket.
     """
 
     def __init__(
@@ -430,7 +430,7 @@ class RegionSection(FormCard):
                 continue
             size = self._frame_size(source_id)
             region = self._shown_region(source_id)
-            title = "Båda bilderna" if self.shared else REGION_LABELS[source_id]
+            title = "Båda källorna" if self.shared else REGION_LABELS[source_id]
             self.titles[source_id].setText(f"<b>{title}</b>")
             for name, field in self.fields[source_id].items():
                 if region is None:
@@ -448,7 +448,7 @@ class RegionSection(FormCard):
             )
 
     def _add_group(self, source_id: str) -> None:
-        """Etikett, fyra fält och knapparna för en bildkälla."""
+        """Etikett, fyra fält och knapparna för en videokälla."""
         group = QWidget()
         layout = QVBoxLayout(group)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -471,10 +471,11 @@ class RegionSection(FormCard):
             fields[name] = field
         layout.addLayout(grid)
         row = QHBoxLayout()
-        pick = button(S_RECORD_REGION)
+        pick = button(S_MARK_REGION)
         pick.setToolTip(
-            "Dra en ny rektangel i bilden; en yta som redan finns flyttas med "
-            "ett drag inuti den och storleksändras med handtagen"
+            "Stänger dialogen och sätter videokällan i markeringsläge: dra för "
+            "att rita en ny rektangel, flytta den med ett drag inuti den och "
+            "storleksändra med handtagen. Spara markering tar dig tillbaka hit."
         )
         pick.clicked.connect(lambda: self._on_pick(source_id))
         clear = button(S_CLEAR_REGION)
@@ -517,7 +518,7 @@ class RegionSection(FormCard):
         return self.frame_sizes.get("left") or self.frame_sizes.get("right")
 
     def _pick_target(self, source_id: str) -> str | None:
-        """Panelen knappen ritar i; None när panelen saknar bild."""
+        """Panelen knappen markerar i; None när panelen saknar bild."""
         if not self.shared:
             return source_id if self.frame_sizes.get(source_id) else None
         if self.frame_sizes.get("left"):
@@ -554,7 +555,7 @@ class RegionSection(FormCard):
 
     def _set_hint(self, source_id: str, size: tuple[int, int] | None) -> None:
         if size is None:
-            self.hints[source_id].setText("Ingen bildkälla vald")
+            self.hints[source_id].setText("Ingen videokälla vald")
         else:
             self.hints[source_id].setText(f"Bilden är {size[0]}×{size[1]} px")
 
@@ -585,13 +586,13 @@ class RegionSection(FormCard):
         self.refresh()
 
     def _on_pick(self, source_id: str) -> None:
-        """Stänger dialogen och låter panelen ta emot den ritade ytan."""
+        """Stänger dialogen och sätter panelen i markeringsläge (TASK-197)."""
         target = self._pick_target(source_id)
         if target is None:
             return
         if self.on_pick(target):
-            # bilden måste synas när ytan ritas, så dialogen stängs; vyn
-            # öppnar den igen när rektangeln är ritad
+            # videokällan måste synas när ytan markeras, så dialogen stängs;
+            # vyn öppnar den igen när markeringen sparas
             dialog = self.window()
             if isinstance(dialog, QDialog):
                 dialog.reject()

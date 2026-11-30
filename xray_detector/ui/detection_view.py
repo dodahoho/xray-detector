@@ -123,8 +123,6 @@ class DetectionView(QWidget):
         # ytan som detektionen körs i uttrycks i pixlar och kan vara gemensam
         # för båda panelerna (TASK-193, TASK-194)
         self._region_shared = load_region_shared(settings)
-        # panelen som väntar på en ritad yta, så dialogen kan öppnas igen
-        self._pending_pick: str | None = None
         # modellnyckel -> modellens klassnamn, så klassfiltret kan listas även
         # när detektorn är pausad (TASK-53)
         self._model_classes: dict[str, list[str]] = {}
@@ -190,7 +188,7 @@ class DetectionView(QWidget):
             self,
             "Inställningar – Detektion",
             self._settings_sections,
-            before_open=self._cancel_region_pick,
+            before_open=self._stop_marking,
         )
         bar.addWidget(self.settings_button)
         self.theme_toggle = ThemeToggle(settings)
@@ -215,6 +213,7 @@ class DetectionView(QWidget):
         for panel in (self.left, self.right):
             panel.source_requested.connect(self._on_source_requested)
             panel.region_changed.connect(self._on_region_changed)
+            panel.save_marking_requested.connect(self._save_marking)
             self.panels.add_panel(panel, panel.maximize_button)
         # en delad yta ska vara densamma i båda panelerna redan vid start
         if self._region_shared:
@@ -484,18 +483,14 @@ class DetectionView(QWidget):
     def _on_region_changed(self, source_id: str, region: Region | None) -> None:
         """Den valda ytan slår igenom i strömmen och i den andra panelen.
 
-        En delad yta kopieras till den andra panelen (TASK-193, TASK-194).
+        En delad yta kopieras till den andra panelen, så en ändring i den ena
+        videokällan gäller båda (TASK-193, TASK-194, TASK-197).
         """
         self.camera_service.set_region(source_id, region)
         if self._region_shared:
             other = self._other_panel(source_id)
             if other.region != region:
                 other.set_region(region)
-        if region is not None and self._pending_pick == source_id:
-            self._pending_pick = None
-            self._panel(source_id).stop_region_selection()
-            # dialogen öppnas först när musens släpp har hanterats klart
-            QTimer.singleShot(0, self.settings_button.click)
 
     def _set_panel_region(self, source_id: str, region: Region | None) -> None:
         """Sätter ytan från dialogen; den delade ytan slår igenom på båda."""
@@ -516,21 +511,42 @@ class DetectionView(QWidget):
                 panel.set_region(region)
 
     def _pick_region(self, source_id: str) -> bool:
-        """Sätter panelen i markeringsläge; False när den saknar bild (TASK-194)."""
+        """Sätter panelen i markeringsläge; False när den saknar bild (TASK-197).
+
+        Läget ligger kvar tills Spara markering trycks, så ytan kan ritas,
+        flyttas och storleksändras i flera steg innan dialogen kommer tillbaka.
+        """
         panel = self._panel(source_id)
         if panel.frame_size() is None:
             return False
-        self._pending_pick = source_id
-        panel.start_region_selection()
-        self.error_occurred.emit("Dra i bilden för att markera detektionsytan")
+        # en maximerad panel gömmer den andra, och då syns inte dess
+        # Spara markering; bara då behöver båda få plats igen
+        if panel.isHidden():
+            self.panels.restore()
+        self._stop_marking()
+        panel.start_region_marking()
+        self.error_occurred.emit(
+            "Markera detektionsytan i videokällan och tryck Spara markering när du är klar"
+        )
         return True
 
-    def _cancel_region_pick(self) -> None:
-        """Avbryter en pågående markering när dialogen öppnas igen (TASK-194)."""
-        if self._pending_pick is None:
-            return
-        self._panel(self._pending_pick).stop_region_selection()
-        self._pending_pick = None
+    def _save_marking(self, source_id: str) -> None:
+        """Spara markering tar tillbaka inställningarna (TASK-197).
+
+        Panelen har redan lämnat markeringsläget när signalen kommer, så bara
+        en panel i taget kan spara och vyn behöver inte id:t för att stänga.
+        """
+        # dialogen öppnas först när knapptryckningen har hanterats klart
+        QTimer.singleShot(0, self.settings_button.click)
+
+    def _stop_marking(self) -> None:
+        """Lämnar markeringsläget i båda panelerna (TASK-197).
+
+        Det används när inställningarna öppnas igen och innan en ny markering
+        startas, så bara en panel i taget är i läget.
+        """
+        for panel in (self.left, self.right):
+            panel.stop_region_marking()
 
     def _start_file_sources(self, source_id: str, path: object) -> None:
         """Startar videofilerna från början samtidigt (TASK-171).
@@ -557,8 +573,6 @@ class DetectionView(QWidget):
 
     def _on_source_lost(self, source_id: str) -> None:
         self._panel(source_id).show_source_lost()
-        if self._pending_pick == source_id:
-            self._pending_pick = None
 
     def _on_error(self, source_id: str, message: str) -> None:
         self.error_occurred.emit(f"Detektorfel ({source_id}): {message}")
@@ -710,8 +724,6 @@ class DetectionView(QWidget):
         videofil och detektionen i strömmen stängs av (TASK-6, TASK-74).
         """
         self._paused = True
-        # en markering som väntar kan inte slutföras när bilden försvinner
-        self._pending_pick = None
         self.camera_service.set_detector(None)
         self.camera_service.stop_all()
         self.detector = None

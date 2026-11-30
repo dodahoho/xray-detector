@@ -10,8 +10,9 @@ kopplar den till en PanelSplit, så panelen går att använda utan den.
 
 Bildytan kan markeras som en rektangel (TASK-193). Detektionen körs bara i
 ytan och ett bildpar fångas bara ur den; VideoDisplay ritar markeringen och
-räknar om den mellan skärmpixlar och bildens pixlar. En yta som redan finns
-går att flytta och storleksändra direkt i bilden (TASK-195).
+räknar om den mellan skärmpixlar och bildens pixlar. Ytan ändras bara i
+markeringsläget, som panelen sätter på från inställningarna och som stängs
+med Spara markering (TASK-197).
 """
 
 from dataclasses import replace
@@ -71,6 +72,7 @@ S_CONNECTING = "Ansluter  (försök {0}/{1})"
 S_LOST_AFTER = "Källan tappad efter {0} försök"
 S_RETRY = "Försök igen"
 S_PAUSED = "Avstängt under träning"
+SAVE_MARKING = "Spara markering"
 AUTO_MODE = "Auto"
 # etiketten på rutan ritas i källans upplösning och skalas med bilden, så
 # punktstorleken är dubbelt så stor som tidigare för att synas (TASK-84)
@@ -96,14 +98,14 @@ class VideoDisplay(QLabel):
     """Bildytan i en strömpanel; markerar ytan detektionen körs i (TASK-193).
 
     Panelen skickar in bildens storlek och den skalade bildens plats, så
-    markeringen räknas om mellan skärmpixlar och bildens pixlar här. Ett drag
-    med musen ger en ny yta i bildens koordinater, och ytan ritas som en ram
-    med bilden utanför dämpad.
+    markeringen räknas om mellan skärmpixlar och bildens pixlar här. Ytan ritas
+    som en ram med bilden utanför dämpad.
 
-    En yta som redan finns går att flytta med ett drag inuti den och att
-    storleksändra med handtagen i hörn och kanter (TASK-195), som en
-    annoteringsruta i annoteringsvyn. I markeringsläget ritar ett drag i
-    stället en helt ny yta, så Rita i bilden alltid ger en ny rektangel.
+    Ytan ändras bara i markeringsläget (TASK-197), som panelen sätter på från
+    inställningarna. Där ritar ett drag utanför ytan en ny rektangel, ett drag
+    inuti ytan flyttar den och handtagen i hörn och kanter ändrar storlek, som
+    för en annoteringsruta i annoteringsvyn. Utanför läget ritas ytan bara, så
+    ett drag i den vanliga detektionsvyn aldrig ändrar något.
     """
 
     region_selected = Signal(object)
@@ -116,7 +118,7 @@ class VideoDisplay(QLabel):
         self._region: Region | None = None
         #: ytan som ett pågående drag ger; ritas i stället för den sparade
         self._preview: Region | None = None
-        self._selecting = False
+        self._marking = False
         self._mode = MODE_IDLE
         self._handle = ""
         self._drag_start: QPoint | None = None
@@ -141,37 +143,33 @@ class VideoDisplay(QLabel):
         self._preview = None
         self.update()
 
-    def set_selection_mode(self, enabled: bool) -> None:
-        """Sant: ett drag i bilden markerar en ny yta."""
-        self._selecting = enabled
+    def set_marking_mode(self, enabled: bool) -> None:
+        """Sant: drag i bilden ritar, flyttar eller storleksändrar ytan."""
+        self._marking = enabled
         self._mode = MODE_IDLE
         self._handle = ""
         self._drag_start = None
         self._drag_rect = None
         self._preview = None
-        self.setCursor(
-            Qt.CursorShape.CrossCursor if enabled else Qt.CursorShape.ArrowCursor
-        )
+        self.setCursor(self._hover_cursor(self.rect().center()))
         self.update()
 
-    def is_selecting(self) -> bool:
-        return self._selecting
+    def is_marking(self) -> bool:
+        return self._marking
 
     def mousePressEvent(self, event) -> None:
-        if event.button() != Qt.MouseButton.LeftButton:
+        point = event.position().toPoint()
+        if event.button() != Qt.MouseButton.LeftButton or not self._marking:
             super().mousePressEvent(event)
             return
-        point = event.position().toPoint()
-        if self._selecting:
-            if not self._image_rect.contains(point):
-                return
+        if self._adjustable() and self._start_adjust(point):
+            return
+        if self._image_rect.contains(point):
+            # utanför ytan ritar ett drag en helt ny rektangel
             self._mode = MODE_DRAW
             self._drag_start = point
             self._drag_rect = QRect(point, point)
             self.update()
-            return
-        if self._adjustable():
-            self._start_adjust(point)
             return
         super().mousePressEvent(event)
 
@@ -224,9 +222,9 @@ class VideoDisplay(QLabel):
             self._dim_outside(painter, rect)
             painter.setPen(QPen(QColor(SELECTED_BORDER), REGION_BORDER))
             painter.drawRect(rect)
-            # i markeringsläget ritar ett drag en ny yta, så handtagen som
-            # hör till den gamla ytan visas inte (TASK-195)
-            if not self._selecting:
+            # handtagen hör till markeringsläget; annars ritas ytan bara som
+            # en fast ram (TASK-197)
+            if self._marking:
                 self._draw_handles(painter, rect)
         if self._drag_rect is not None:
             painter.setPen(
@@ -236,29 +234,35 @@ class VideoDisplay(QLabel):
         painter.end()
 
     def _adjustable(self) -> bool:
-        """Sant när ytan går att flytta och storleksändra i den visade bilden."""
+        """Sant när ytan går att greppa och ändra i den visade bilden."""
         return (
-            self._region is not None
+            self._marking
+            and self._region is not None
             and self._frame_size is not None
             and not self._image_rect.isEmpty()
         )
 
-    def _start_adjust(self, point: QPoint) -> None:
-        """Ett tryck på ett handtag ändrar storlek, ett tryck i ytan flyttar den."""
+    def _start_adjust(self, point: QPoint) -> bool:
+        """Sant när trycket grep ett handtag eller ytan, annars ritas en ny yta.
+
+        Ett tryck på ett handtag ändrar storlek och ett tryck i ytan flyttar
+        den; ett tryck utanför ytan lämnas till ritningen (TASK-197).
+        """
         handle = self._hit_handle(point)
         if handle:
             self._mode = MODE_RESIZE
             self._handle = handle
             self.setCursor(self._hover_cursor(point))
-            return
+            return True
         if not self._display_rect(self._region).contains(point):
-            return
+            return False
         self._mode = MODE_MOVE
         # pekarens plats inuti ytan, så ytan följer musen utan att hoppa
         self._move_offset = self._to_image(point) - QPoint(
             self._region.x, self._region.y
         )
         self.setCursor(Qt.CursorShape.ClosedHandCursor)
+        return True
 
     def _adjusted_region(self, point: QPoint) -> Region:
         """Ytan under ett pågående drag, flyttad eller storleksändrad (TASK-195)."""
@@ -282,22 +286,23 @@ class VideoDisplay(QLabel):
         return Region(left, top, right - left, bottom - top)
 
     def _hover_cursor(self, point: QPoint) -> Qt.CursorShape:
-        """Pekaren för det ett drag på platsen skulle göra (TASK-195)."""
-        if self._selecting:
-            return Qt.CursorShape.CrossCursor
-        if not self._adjustable():
+        """Pekaren för det ett drag på platsen skulle göra (TASK-195, TASK-197)."""
+        if not self._marking:
             return Qt.CursorShape.ArrowCursor
-        handle = self._hit_handle(point)
-        if handle in {"top_left", "bottom_right"}:
-            return Qt.CursorShape.SizeFDiagCursor
-        if handle in {"top_right", "bottom_left"}:
-            return Qt.CursorShape.SizeBDiagCursor
-        if handle in {"left", "right"}:
-            return Qt.CursorShape.SizeHorCursor
-        if handle in {"top", "bottom"}:
-            return Qt.CursorShape.SizeVerCursor
-        if self._display_rect(self._region).contains(point):
-            return Qt.CursorShape.SizeAllCursor
+        if self._adjustable():
+            handle = self._hit_handle(point)
+            if handle in {"top_left", "bottom_right"}:
+                return Qt.CursorShape.SizeFDiagCursor
+            if handle in {"top_right", "bottom_left"}:
+                return Qt.CursorShape.SizeBDiagCursor
+            if handle in {"left", "right"}:
+                return Qt.CursorShape.SizeHorCursor
+            if handle in {"top", "bottom"}:
+                return Qt.CursorShape.SizeVerCursor
+            if self._display_rect(self._region).contains(point):
+                return Qt.CursorShape.SizeAllCursor
+        if self._image_rect.contains(point):
+            return Qt.CursorShape.CrossCursor
         return Qt.CursorShape.ArrowCursor
 
     def _hit_handle(self, point: QPoint) -> str:
@@ -468,6 +473,8 @@ class StreamPanel(QFrame):
     source_requested = Signal(str, str, object, object)
     #: panelens id och den nya ytan, eller None när hela bilden används (TASK-193)
     region_changed = Signal(str, object)
+    #: panelens id när Spara markering stänger markeringsläget (TASK-197)
+    save_marking_requested = Signal(str)
 
     def __init__(
         self,
@@ -510,6 +517,15 @@ class StreamPanel(QFrame):
         self.maximize_button.setIconSize(QSize(ICON_SIZE, ICON_SIZE))
         self.maximize_button.setAccessibleName("Maximera bilden")
         top.addWidget(self.maximize_button)
+        # Spara markering syns bara i markeringsläget, så raden ser ut som
+        # vanligt när videon bara visas (TASK-197)
+        self.save_marking_button = button(SAVE_MARKING, primary=True)
+        self.save_marking_button.setToolTip(
+            "Stänger markeringsläget och går tillbaka till inställningarna"
+        )
+        self.save_marking_button.clicked.connect(self._on_save_marking)
+        self.save_marking_button.hide()
+        top.addWidget(self.save_marking_button)
         self.fps_label = QLabel()
         self.fps_label.setFont(QFont("", 12, QFont.Weight.Bold))
         self.source_combo = QComboBox()
@@ -724,16 +740,28 @@ class StreamPanel(QFrame):
         """Tillbaka till hela bildytan (TASK-193)."""
         self.set_region(None)
 
-    def start_region_selection(self) -> None:
-        """Sätter bilden i markeringsläge; ett drag ger en ny yta (TASK-194)."""
-        self.display.set_selection_mode(True)
+    def start_region_marking(self) -> None:
+        """Sätter bilden i markeringsläge och visar Spara markering (TASK-197).
 
-    def stop_region_selection(self) -> None:
-        """Lämnar markeringsläget utan att ändra ytan (TASK-194)."""
-        self.display.set_selection_mode(False)
+        I läget ritar ett drag utanför ytan en ny rektangel, ett drag inuti
+        ytan flyttar den och handtagen ändrar storlek. Läget stängs med
+        Spara markering eller när bilden försvinner.
+        """
+        self.display.set_marking_mode(True)
+        self.save_marking_button.show()
 
-    def is_selecting_region(self) -> bool:
-        return self.display.is_selecting()
+    def _on_save_marking(self) -> None:
+        """Spara markering stänger läget; vyn tar tillbaka dialogen (TASK-197)."""
+        self.stop_region_marking()
+        self.save_marking_requested.emit(self.source_id)
+
+    def stop_region_marking(self) -> None:
+        """Lämnar markeringsläget utan att ändra ytan (TASK-197)."""
+        self.display.set_marking_mode(False)
+        self.save_marking_button.hide()
+
+    def is_marking_region(self) -> bool:
+        return self.display.is_marking()
 
     def frame_size(self) -> tuple[int, int] | None:
         """Senaste bildens bredd och höjd, eller None när ingen bild visats."""
@@ -742,11 +770,9 @@ class StreamPanel(QFrame):
     def _on_region_selected(self, region: Region) -> None:
         """En ritad, flyttad eller storleksändrad yta sparas (TASK-193, TASK-195).
 
-        Bara ett drag i markeringsläget lämnar läget; en yta som justerats
-        direkt i bilden lämnar det redan.
+        Ytan sparas direkt men markeringsläget ligger kvar, så flera
+        justeringar kan göras innan markeringen sparas (TASK-197).
         """
-        if self.display.is_selecting():
-            self.display.set_selection_mode(False)
         self.set_region(region)
 
     def _apply_frame_size(self, frame: np.ndarray) -> None:
@@ -802,9 +828,9 @@ class StreamPanel(QFrame):
         self.lost_widget.hide()
         self.fps_label.clear()
         self.latest = None
-        # ingen bild att markera en yta i (TASK-193, TASK-194)
+        # ingen bild att markera en yta i (TASK-193, TASK-197)
         self._frame_size = None
-        self.stop_region_selection()
+        self.stop_region_marking()
 
     def _show_no_source(self) -> None:
         self._show_message(NO_SOURCE)
@@ -829,9 +855,9 @@ class StreamPanel(QFrame):
         self._lost_attempts += 1
         self.display.hide()
         self.lost_widget.show()
-        # ingen bild att markera en yta i (TASK-193, TASK-194)
+        # ingen bild att markera en yta i (TASK-193, TASK-197)
         self._frame_size = None
-        self.stop_region_selection()
+        self.stop_region_marking()
         if self._lost_attempts <= MAX_AUTO_RETRIES:
             self.lost_label.setText(S_CONNECTING.format(self._lost_attempts, MAX_AUTO_RETRIES + 1))
             self.retry_button.hide()
