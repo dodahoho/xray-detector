@@ -68,8 +68,10 @@ from xray_detector.ui.dataset_jobs import JobRunner
 from xray_detector.ui.flow_layout import FlowLayout
 from xray_detector.ui.image_utils import bgr_to_qimage
 from xray_detector.ui.settings_dialog import (
+    SORT_KEY,
     SORT_NEWEST,
-    DatasetSortSection,
+    SORT_ORDERS,
+    DatasetActionSection,
     settings_button,
     sort_order,
     train_ratio,
@@ -95,11 +97,8 @@ IMAGE_TYPES = (
     ("original", ORIGINALS_ONLY),
     ("synthetic", SYNTHETIC_ONLY),
 )
-# luften mellan utöka/återställ och exportknapparna, så grupperna syns var för sig
-BUTTON_GROUP_GAP = 24
 
 __all__ = [
-    "BUTTON_GROUP_GAP",
     "HEADER_MARGINS",
     "HEADER_OBJECT_NAME",
     "SYNTHETIC_ICON_PATH",
@@ -141,60 +140,52 @@ class DatasetView(QWidget):
         self._date_bounds_ready = False
 
         layout = QVBoxLayout(self)
-        bar = QHBoxLayout()
-        # hela raden ligger till höger, och utöka/återställ får ett eget
-        # mellanrum till exportknapparna så grupperna syns var för sig (TASK-102)
-        bar.addStretch(1)
+        # datasetets åtgärder ligger i vyens inställningar, men knapparna ägs av
+        # vyn som slår av och på dem medan ett jobb kör (TASK-200)
         self.variation_button = button(mnemonic("Utöka med bildvariationer", "U"))
         self.variation_button.clicked.connect(self._on_add_variations)
-        bar.addWidget(self.variation_button)
         self.reset_button = button(mnemonic("Återställ till original", "R"))
         self.reset_button.clicked.connect(self._on_reset_synthetic)
-        bar.addWidget(self.reset_button)
-        bar.addSpacing(BUTTON_GROUP_GAP)
         self.export_coco_button = button(mnemonic("Exportera COCO", "E"))
         self.export_coco_button.clicked.connect(self._on_export_coco)
-        bar.addWidget(self.export_coco_button)
         self.export_yolo_button = button(mnemonic("Exportera YOLO", "Y"))
         self.export_yolo_button.clicked.connect(self._on_export_yolo)
-        bar.addWidget(self.export_yolo_button)
-        # importen hör till samma grupp som exporter: datasetet in och ut (TASK-159)
+        # importen hör till samma rad som exporter: datasetet in och ut (TASK-159)
         self.import_button = button(mnemonic("Importera", "m"))
         self.import_button.clicked.connect(self._on_import)
-        bar.addWidget(self.import_button)
-        self.delete_button = button(mnemonic("Ta bort markerade", "B"))
-        self.delete_button.clicked.connect(self._on_delete)
-        bar.addWidget(self.delete_button)
-        # klasslistan är datasetets egen, så rensningen står som en egen grupp (TASK-109)
-        bar.addSpacing(BUTTON_GROUP_GAP)
+        # klasslistan är datasetets egen, så rensningen står för sig själv (TASK-109)
         self.unused_classes_button = button(mnemonic("Ta bort oanvända klasser", "k"))
         self.unused_classes_button.clicked.connect(self._on_remove_unused_classes)
-        bar.addWidget(self.unused_classes_button)
-        self.settings_button = settings_button(
-            self, "Inställningar – Dataset", self._settings_sections
+        self.action_card = DatasetActionSection(
+            (
+                (self.variation_button, self.reset_button),
+                (self.export_coco_button, self.export_yolo_button, self.import_button),
+                (self.unused_classes_button,),
+            ),
+            parent=self,
         )
-        bar.addWidget(self.settings_button)
-        self.theme_toggle = ThemeToggle(self.settings)
-        bar.addWidget(self.theme_toggle)
-        layout.addLayout(bar)
+        # kortet syns bara i dialogen, aldrig i vyn
+        self.action_card.hide()
 
-        filters = QHBoxLayout()
-        filters.addWidget(QLabel("Klass:"))
+        # en rad ovanför bilderna: filtren och sorteringen till vänster,
+        # åtgärderna till höger (TASK-200)
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("Klass:"))
         self.class_combo = QComboBox()
         self.class_combo.addItem(ALL_CLASSES, None)
         self.class_combo.currentIndexChanged.connect(self._on_filter_changed)
-        filters.addWidget(self.class_combo)
-        filters.addSpacing(12)
-        filters.addWidget(QLabel("Bildtyp:"))
+        bar.addWidget(self.class_combo)
+        bar.addSpacing(12)
+        bar.addWidget(QLabel("Bildtyp:"))
         self.type_combo = QComboBox()
         for key, label in IMAGE_TYPES:
             self.type_combo.addItem(label, key)
         self.type_combo.currentIndexChanged.connect(self._on_filter_changed)
-        filters.addWidget(self.type_combo)
-        filters.addSpacing(12)
+        bar.addWidget(self.type_combo)
+        bar.addSpacing(12)
         self.date_filter = QCheckBox("Datumintervall")
         self.date_filter.toggled.connect(self._on_date_filter_toggled)
-        filters.addWidget(self.date_filter)
+        bar.addWidget(self.date_filter)
         self.date_from = QDateEdit()
         self.date_to = QDateEdit()
         for widget in (self.date_from, self.date_to):
@@ -202,11 +193,34 @@ class DatasetView(QWidget):
             widget.setDisplayFormat(DATE_FORMAT)
             widget.setEnabled(False)
             widget.dateChanged.connect(self._on_filter_changed)
-            filters.addWidget(widget)
+            bar.addWidget(widget)
             if widget is self.date_from:
-                filters.addWidget(QLabel("till"))
-        filters.addStretch(1)
-        layout.addLayout(filters)
+                bar.addWidget(QLabel("till"))
+        bar.addSpacing(12)
+        # sorteringen låg förut i inställningarna och står nu efter filtren (TASK-200)
+        bar.addWidget(QLabel("Sortering:"))
+        self.sort_combo = QComboBox()
+        for key, label in SORT_ORDERS.items():
+            self.sort_combo.addItem(label, key)
+        index = self.sort_combo.findData(sort_order(self.settings))
+        if index >= 0:
+            self.sort_combo.setCurrentIndex(index)
+        self.sort_combo.currentIndexChanged.connect(self._on_sort_changed)
+        bar.addWidget(self.sort_combo)
+        bar.addStretch(1)
+        self.delete_button = button(mnemonic("Ta bort markerade", "B"))
+        self.delete_button.clicked.connect(self._on_delete)
+        bar.addWidget(self.delete_button)
+        self.settings_button = settings_button(
+            self,
+            "Inställningar – Dataset",
+            self._settings_sections,
+            after_close=self._detach_action_card,
+        )
+        bar.addWidget(self.settings_button)
+        self.theme_toggle = ThemeToggle(self.settings)
+        bar.addWidget(self.theme_toggle)
+        layout.addLayout(bar)
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -224,10 +238,21 @@ class DatasetView(QWidget):
         self.refresh()
 
     def _settings_sections(self) -> list:
-        """Vyns egna inställningar; en ny sortering bygger om listan (TASK-56)."""
-        section = DatasetSortSection(self.settings)
-        section.order_changed.connect(self.refresh)
-        return [section]
+        """Vyns egna inställningar: datasetets åtgärder (TASK-200).
+
+        Sorteringen låg här förut och står nu i raden ovanför bilderna.
+        """
+        return [self.action_card]
+
+    def _detach_action_card(self) -> None:
+        """Tar tillbaka åtgärdskortet innan inställningsdialogen rivs (TASK-200).
+
+        Kortet lånar vyns knappar medan inställningarna är öppna. Dialogen har
+        WA_DeleteOnClose, så knapparna måste tillbaka till vyn innan Qt förstör
+        dialogens barn; annars försvinner de mellan två gånger.
+        """
+        self.action_card.hide()
+        self.action_card.setParent(self)
 
     def refresh(self) -> None:
         """Bygger om bildlistan; bilderna dekodas i en arbetstråd (TASK-40)."""
@@ -666,6 +691,15 @@ class DatasetView(QWidget):
         """Bygger om listan med de nya filtren; datan läses inte om (TASK-67)."""
         if self._data is not None:
             self._build(self._data)
+
+    def _on_sort_changed(self) -> None:
+        """Sparar sorteringsvalet och bygger om listan med det (TASK-56, TASK-200).
+
+        Ordningen räknas om ur det lästa datasetet, som filtren, så en ändrad
+        sortering inte läser om några bilder från disk.
+        """
+        self.settings.setValue(SORT_KEY, self.sort_combo.currentData())
+        self._on_filter_changed()
 
     def _on_date_filter_toggled(self, checked: bool) -> None:
         """Slår på eller av datumintervallet och bygger om listan (TASK-67)."""

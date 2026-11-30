@@ -13,13 +13,10 @@ from xray_detector.infrastructure.dataset_store.store import DatasetStore
 from xray_detector.ui.main_window import MainWindow
 from xray_detector.ui.model_settings import ModelSection
 from xray_detector.ui.settings_dialog import (
-    SORT_KEY,
-    SORT_NEWEST,
-    SORT_OLDEST,
     TRAIN_RATIO_KEY,
     AugmentationSection,
     ClassFilterSection,
-    DatasetSortSection,
+    DatasetActionSection,
     SettingsDialog,
     TrainingScheduleSection,
     settings_button,
@@ -92,21 +89,12 @@ def test_view_without_own_settings_keeps_a_disabled_button(window):
         assert getattr(window, name).settings_button.isEnabled(), name
 
 
-def test_dataset_settings_open_the_sort_order(qapp, window, monkeypatch):
+def test_dataset_settings_open_the_dataset_actions(qapp, window, monkeypatch):
+    """Sorteringen flyttade ut till raden, så dialogen visar datasetets åtgärder."""
     dialog = _opened_dialog(monkeypatch, window.dataset_view.settings_button)
 
     assert dialog.windowTitle() == "Inställningar – Dataset"
-    assert dialog.findChild(DatasetSortSection) is not None
-
-
-def test_dataset_sort_order_is_read_and_written(qapp, settings):
-    section = DatasetSortSection(settings)
-    assert section.order_combo.currentData() == SORT_NEWEST
-
-    section.order_combo.setCurrentIndex(section.order_combo.findData(SORT_OLDEST))
-
-    assert settings.value(SORT_KEY) == SORT_OLDEST
-    assert DatasetSortSection(settings).order_combo.currentData() == SORT_OLDEST
+    assert dialog.findChild(DatasetActionSection) is not None
 
 
 def test_detection_settings_open_the_class_filter(qapp, window, monkeypatch):

@@ -12,7 +12,7 @@ from xray_detector.domain.config import AppConfig
 from xray_detector.ui.main_window import MainWindow
 from xray_detector.ui.model_settings import ModelSection
 from xray_detector.ui.settings_dialog import (
-    DatasetSortSection,
+    DatasetActionSection,
     SettingsDialog,
     TrainingScheduleSection,
 )
@@ -64,11 +64,9 @@ def test_form_card_has_a_form_and_a_max_width(qapp):
 
 
 def test_settings_sections_share_the_form_width(qapp, settings):
-    for section in (
-        TrainingScheduleSection(settings),
-        DatasetSortSection(settings),
-    ):
-        assert section.maximumWidth() == FORM_MAX_WIDTH, type(section).__name__
+    section = TrainingScheduleSection(settings)
+
+    assert section.maximumWidth() == FORM_MAX_WIDTH
 
 
 def test_model_section_uses_the_list_width(qapp, tmp_path):
@@ -77,6 +75,14 @@ def test_model_section_uses_the_list_width(qapp, tmp_path):
 
     assert section.maximumWidth() == LIST_MAX_WIDTH
     assert LIST_MAX_WIDTH > FORM_MAX_WIDTH
+
+
+def test_dataset_action_section_uses_the_list_width(qapp):
+    """Knappraderna behöver mer plats än ett ensamt formulärfält (TASK-200)."""
+    section = DatasetActionSection(())
+
+    assert section.maximumWidth() == LIST_MAX_WIDTH
+    assert section.title() == "Datasetåtgärder"
 
 
 # --- Träningsvyn (AC 2) ---

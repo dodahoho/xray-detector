@@ -7,11 +7,10 @@ modellistan öppnas från detektionsvyns Hantera modeller-knapp.
 
 from datetime import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -45,7 +44,7 @@ from xray_detector.ui.badge import (
 )
 from xray_detector.ui.colors import ERROR_COLOR, GEAR_COLOR, MUTED_TEXT
 from xray_detector.ui.shortcuts import mnemonic
-from xray_detector.ui.style import FormCard, apply_metrics, button
+from xray_detector.ui.style import LIST_MAX_WIDTH, FormCard, apply_metrics, button
 
 SORT_KEY = "dataset/sort_order"
 SORT_NEWEST = "newest"
@@ -297,27 +296,34 @@ class AugmentationSection(FormCard):
             label.setEnabled(enabled)
 
 
-class DatasetSortSection(FormCard):
-    """Sortering av fångsterna i datasetvyn (TASK-56)."""
+class DatasetActionSection(FormCard):
+    """Datasetets egna åtgärder i datasetvyns inställningar (TASK-200).
 
-    order_changed = Signal()
+    Knapparna låg förut i vyens översta rad. Vyn skapar och äger dem, eftersom
+    den slår av och på dem medan ett export-, import- eller variationsjobb
+    kör; kortet lånar dem medan dialogen är öppen, och vyn tar tillbaka dem när
+    den stängs. Raderna anger vilka knappar som hör ihop.
+    """
 
-    def __init__(self, settings, parent=None) -> None:
-        super().__init__("Sortering", parent)
-        self.settings = settings
-        form = self.form
-        self.order_combo = QComboBox()
-        for key, label in SORT_ORDERS.items():
-            self.order_combo.addItem(label, key)
-        index = self.order_combo.findData(sort_order(settings))
-        if index >= 0:
-            self.order_combo.setCurrentIndex(index)
-        self.order_combo.currentIndexChanged.connect(self._on_order_changed)
-        form.addRow(QLabel("Fångster:"), self.order_combo)
-
-    def _on_order_changed(self) -> None:
-        self.settings.setValue(SORT_KEY, self.order_combo.currentData())
-        self.order_changed.emit()
+    def __init__(self, rows: tuple[tuple, ...], parent=None) -> None:
+        super().__init__("Datasetåtgärder", parent)
+        # knappraderna behöver mer plats än ett ensamt formulärfält (TASK-200)
+        self.setMaximumWidth(LIST_MAX_WIDTH)
+        for widgets in rows:
+            row = QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            for widget in widgets:
+                row.addWidget(widget)
+            row.addStretch(1)
+            self.form.addRow(row)
+        hint = QLabel(
+            "Knapparna rör hela datasetet: bildvariationer, export och import "
+            "samt datasetets klasslista. Två jobb som rör datasetet kör aldrig "
+            "samtidigt, och en pågående export står i statusraden."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {MUTED_TEXT};")
+        self.form.addRow(hint)
 
 
 class BadgeSection(FormCard):
