@@ -10,6 +10,7 @@ Kraven finns i [docs/historik/specs.md](docs/historik/specs.md), arkitekturen i
 - [Krav](#krav)
 - [Kom igång](#kom-igång)
 - [Köra](#köra)
+  - [Genväg i Windows](#genväg-i-windows)
 - [Tester](#tester)
 - [Utveckling](#utveckling)
 - [Dokumentation](#dokumentation)
