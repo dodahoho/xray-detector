@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QStatusBar,
     QTabWidget,
@@ -17,6 +18,7 @@ from xray_detector.infrastructure.dataset_store.pending import save_pending
 from xray_detector.infrastructure.dataset_store.store import DatasetStore
 from xray_detector.ui.annotation_view import AnnotationView
 from xray_detector.ui.app_mode import (
+    ADVANCED_MENU_TEXT,
     ADVANCED_MODE_STATUS,
     SIMPLE_MODE_STATUS,
     ModeSequence,
@@ -77,6 +79,11 @@ class MainWindow(QMainWindow):
         # avancerat läge, som växlas med Ctrl+T, I, C (TASK-199)
         self._advanced = load_advanced(self.settings)
         self._apply_mode()
+        # högerklick på flikraden växlar läge med musen, så en fjärrsession
+        # utan fungerande tangentkombination också kommer åt det (TASK-201)
+        tab_bar = self.tabs.tabBar()
+        tab_bar.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        tab_bar.customContextMenuRequested.connect(self._show_tab_menu)
         self.detection_view.restore_settings()
         self.annotation_view.restore_settings()
         self.training_view.restore_settings()
@@ -183,6 +190,22 @@ class MainWindow(QMainWindow):
     def _toggle_mode(self) -> None:
         """Ctrl+T, I, C växlar mellan enkelt och avancerat läge (TASK-199)."""
         self.set_advanced_mode(not self._advanced)
+
+    def _tab_menu(self) -> QMenu:
+        """Menyn på flikraden: kryssruta för avancerat läge (TASK-201)."""
+        menu = QMenu(self)
+        advanced = menu.addAction(ADVANCED_MENU_TEXT)
+        advanced.setCheckable(True)
+        advanced.setChecked(self._advanced)
+        advanced.toggled.connect(self.set_advanced_mode)
+        return menu
+
+    def _show_tab_menu(self, position) -> None:
+        """Högerklick på flikraden öppnar menyn där klicket kom (TASK-201)."""
+        menu = self._tab_menu()
+        menu.exec(self.tabs.tabBar().mapToGlobal(position))
+        # menyn ligger annars kvar som barn till fönstret, en per högerklick
+        menu.deleteLater()
 
     def _confirm_unsaved(self) -> str:
         """Frågar om osparade annoteringar; returnerar 'save'/'discard'/'cancel'."""

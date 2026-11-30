@@ -6,10 +6,14 @@ enhetsraden, resursstaplarna eller videokällornas bildfrekvens. Avancerat läge
 visar allt innehåll.
 
 Läget växlas genom att hålla Ctrl intryckt och trycka T, I och C i följd, som
-att skriva TIC med Ctrl nedtryckt. Sekvensen fångas av ett händelsefilter på
-applikationen i stället för av en QShortcut: en genväg med tre tangenter utlöses
-inte när fokus ligger i ett fält som tar över Ctrl+C, som ett text- eller
-sifferfält, och filtret ser tangenterna oavsett vilken widget som har fokus.
+att skriva TIC med Ctrl nedtryckt, eller med ett högerklick på flikraden. Ctrl
+får också vara nedtryckt tillsammans med Alt: en fjärrstyrd dator som visas i en
+webbläsare tar Ctrl+T innan sessionen ser tangenten, men Ctrl+Alt+T når fram.
+
+Sekvensen fångas av ett händelsefilter på applikationen i stället för av en
+QShortcut: en genväg med tre tangenter utlöses inte när fokus ligger i ett fält
+som tar över Ctrl+C, som ett text- eller sifferfält, och filtret ser tangenterna
+oavsett vilken widget som har fokus.
 """
 
 from PySide6.QtCore import QEvent, QObject, Qt, Signal
@@ -21,6 +25,8 @@ SEQUENCE = (Qt.Key.Key_T, Qt.Key.Key_I, Qt.Key.Key_C)
 #: statusradens text när läget växlas
 SIMPLE_MODE_STATUS = "Enkelt läge – enheten, resursanvändningen och fps är dolda"
 ADVANCED_MODE_STATUS = "Avancerat läge – enheten, resursanvändningen och fps visas"
+#: högerklickets kryssruta i menyn på flikraden
+ADVANCED_MENU_TEXT = "&Avancerat läge"
 
 
 def load_advanced(settings) -> bool:
@@ -33,22 +39,23 @@ def save_advanced(settings, advanced: bool) -> None:
     settings.setValue(ADVANCED_KEY, advanced)
 
 
-def _control_only(modifiers) -> bool:
-    """Bara Ctrl intryckt; Shift och Alt hör inte till sekvensen."""
+def _mode_modifiers(modifiers) -> bool:
+    """Ctrl, eller Ctrl+Alt för en fjärrsession; Shift och Meta hör inte hit."""
     if not modifiers & Qt.KeyboardModifier.ControlModifier:
         return False
     return not modifiers & (
-        Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.AltModifier
+        Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.MetaModifier
     )
 
 
 class ModeSequence(QObject):
     """Fångar Ctrl+T, Ctrl+I, Ctrl+C i följd och signalerar när de kommit.
 
-    Filtret svarar alltid False, så tangenterna går vidare till widgeten som har
-    fokus och inget annat i appen påverkas. Sekvensen börjar om när en tangent
-    kommer i fel ordning eller Ctrl släpps, så ett halvt kommando aldrig ligger
-    kvar och växlar läget vid ett senare tillfälle.
+    Ctrl får hållas tillsammans med Alt, så sekvensen även går att skriva i en
+    fjärrsession där webbläsaren tar Ctrl+T. Filtret svarar alltid False, så
+    tangenterna går vidare till widgeten som har fokus och inget annat i appen
+    påverkas. Sekvensen börjar om när en tangent kommer i fel ordning eller Ctrl
+    släpps, så ett halvt kommando aldrig ligger kvar och växlar läget senare.
     """
 
     completed = Signal()
@@ -79,7 +86,7 @@ class ModeSequence(QObject):
             return
         self._last_press = press
         key = event.key()
-        if not _control_only(event.modifiers()):
+        if not _mode_modifiers(event.modifiers()):
             # en vanlig tangent, som en bokstav i ett fält, avbryter sekvensen
             self._position = 0
             return

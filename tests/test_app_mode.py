@@ -1,7 +1,7 @@
-"""Enkelt och avancerat läge (TASK-199)."""
+"""Enkelt och avancerat läge (TASK-199, TASK-201)."""
 
 import pytest
-from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtCore import QEvent, QPoint, QSettings, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -21,6 +21,8 @@ from xray_detector.ui.main_window import MainWindow
 from xray_detector.ui.stream_panel import StreamPanel
 
 CONTROL = Qt.KeyboardModifier.ControlModifier
+#: Ctrl+Alt, vägen förbi en webbläsare som tar Ctrl+T (TASK-201)
+ALT_CONTROL = CONTROL | Qt.KeyboardModifier.AltModifier
 
 
 @pytest.fixture(autouse=True)
@@ -124,8 +126,45 @@ def test_a_press_qt_delivers_once_per_widget_counts_once(sequence, toggles):
     assert toggles == [True]
 
 
+def test_ctrl_alt_t_i_c_switches_the_mode(sequence, toggles):
+    """Ctrl+Alt är vägen förbi en webbläsare som tar Ctrl+T (TASK-201)."""
+    for key in (Qt.Key.Key_T, Qt.Key.Key_I, Qt.Key.Key_C):
+        press(sequence, key, ALT_CONTROL)
+
+    assert toggles == [True]
+
+
+def test_the_modifiers_may_differ_between_the_keys(sequence, toggles):
+    """Alt behöver inte hållas in hela sekvensen, bara Ctrl."""
+    press(sequence, Qt.Key.Key_T, ALT_CONTROL)
+    press(sequence, Qt.Key.Key_I)
+    press(sequence, Qt.Key.Key_C)
+
+    assert toggles == [True]
+
+
 def test_ctrl_with_shift_does_not_count(sequence, toggles):
     press(sequence, Qt.Key.Key_T, CONTROL | Qt.KeyboardModifier.ShiftModifier)
+    press(sequence, Qt.Key.Key_I)
+    press(sequence, Qt.Key.Key_C)
+
+    assert toggles == []
+
+
+def test_ctrl_alt_with_shift_does_not_count(sequence, toggles):
+    press(
+        sequence,
+        Qt.Key.Key_T,
+        ALT_CONTROL | Qt.KeyboardModifier.ShiftModifier,
+    )
+    press(sequence, Qt.Key.Key_I, ALT_CONTROL)
+    press(sequence, Qt.Key.Key_C, ALT_CONTROL)
+
+    assert toggles == []
+
+
+def test_ctrl_with_meta_does_not_count(sequence, toggles):
+    press(sequence, Qt.Key.Key_T, CONTROL | Qt.KeyboardModifier.MetaModifier)
     press(sequence, Qt.Key.Key_I)
     press(sequence, Qt.Key.Key_C)
 
@@ -224,14 +263,14 @@ def window(qapp, config) -> MainWindow:
     window.close()
 
 
-def send_ctrl(window, key) -> None:
+def send_ctrl(window, key, modifiers=CONTROL) -> None:
     """Skickar tangenten till widgeten med fokus, som Qt gör när Ctrl hålls nere.
 
     Händelsen propagerar sedan uppåt genom widgetens föräldrar, precis som en
     riktig tangenttryckning, så filtret ser den flera gånger.
     """
     widget = window.focusWidget() or window
-    QApplication.sendEvent(widget, QKeyEvent(QEvent.Type.KeyPress, key, CONTROL))
+    QApplication.sendEvent(widget, QKeyEvent(QEvent.Type.KeyPress, key, modifiers))
     QApplication.processEvents()
 
 
@@ -270,6 +309,16 @@ def test_ctrl_t_i_c_switches_to_advanced_mode(window):
     assert not window.tabs.isTabVisible(3)
     assert window.detection_view.device_label.isHidden()
     assert window.status_label.text() == SIMPLE_MODE_STATUS
+
+
+@pytest.mark.slow
+def test_ctrl_alt_t_i_c_switches_the_mode_in_the_window(window):
+    """Samma sekvens med Ctrl+Alt når fram där webbläsaren tar Ctrl+T (TASK-201)."""
+    for key in (Qt.Key.Key_T, Qt.Key.Key_I, Qt.Key.Key_C):
+        send_ctrl(window, key, ALT_CONTROL)
+
+    assert window._advanced is True
+    assert window.tabs.isTabVisible(3)
 
 
 @pytest.mark.slow
@@ -357,3 +406,62 @@ def test_cancelling_the_close_keeps_the_mode_sequence(window, monkeypatch):
     switch_mode(window)
 
     assert window._advanced is True
+
+
+class _FakeMenu:
+    """Stubbe för menyn, så testet ser var den öppnas utan ett riktigt fönster."""
+
+    def __init__(self) -> None:
+        self.shown_at: list = []
+        self.deleted = False
+
+    def exec(self, position) -> None:
+        self.shown_at.append(position)
+
+    def deleteLater(self) -> None:
+        self.deleted = True
+
+
+@pytest.mark.slow
+def test_right_click_on_the_tab_bar_opens_the_mode_menu(window, monkeypatch):
+    """Högerklick på flikraden ska öppna menyn vid klicket (TASK-201).
+
+    Fönstret flyttas först, så den lokala punkten och skärmpunkten skiljer sig
+    och testet ser att klicket räknas om innan menyn öppnas.
+    """
+    window.move(300, 200)
+    QApplication.processEvents()
+    tab_bar = window.tabs.tabBar()
+    assert tab_bar.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+    menu = _FakeMenu()
+    monkeypatch.setattr(window, "_tab_menu", lambda: menu)
+    position = QPoint(24, 12)
+
+    tab_bar.customContextMenuRequested.emit(position)
+
+    assert menu.shown_at == [tab_bar.mapToGlobal(position)]
+    assert menu.shown_at != [position]
+    # menyn får inte ligga kvar i fönstret efter varje högerklick
+    assert menu.deleted is True
+
+
+@pytest.mark.slow
+def test_the_tab_menu_toggles_the_mode(window):
+    menu = window._tab_menu()
+    action = menu.actions()[0]
+
+    assert action.text() == "&Avancerat läge"
+    assert action.isCheckable()
+    assert action.isChecked() is False
+
+    action.setChecked(True)
+
+    assert window._advanced is True
+    assert window.tabs.isTabVisible(3)
+    # menyn visar gällande läge nästa gång den öppnas
+    assert window._tab_menu().actions()[0].isChecked() is True
+
+    window._tab_menu().actions()[0].setChecked(False)
+
+    assert window._advanced is False
+    assert not window.tabs.isTabVisible(3)
