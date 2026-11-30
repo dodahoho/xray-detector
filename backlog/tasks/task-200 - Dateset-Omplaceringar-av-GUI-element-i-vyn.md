@@ -1,10 +1,10 @@
 ---
 id: TASK-200
 title: Dateset - Omplaceringar av GUI element i vyn
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-30T09:29:00Z'
-updated_date: '2026-11-30T09:45:00Z'
+updated_date: '2026-11-30T09:46:00Z'
 labels: []
 dependencies: []
 modified_files:
@@ -33,11 +33,11 @@ Sammantaget ska det bli en rad med filtreringar och sortering till vänster och 
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 Task description completed
-- [ ] #2 Code reviewed for quality, simplicity, and maintainability
-- [ ] #3 All tests pass
-- [ ] #4 Documentation updated
-- [ ] #5 Code committed
+- [x] #1 Task description completed
+- [x] #2 Code reviewed for quality, simplicity, and maintainability
+- [x] #3 All tests pass
+- [x] #4 Documentation updated
+- [x] #5 Code committed
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -63,3 +63,9 @@ Verifiering: tests/test_dataset_toolbar.py (åtta tester: vyn har en rad och sed
 
 Kontrollerat utöver testerna: datasetvyn renderad med en rad (Klass, Bildtyp, Datumintervall, från/till, Sortering, stretch, Ta bort markerade, Inställningar, tema) och dialogen renderad med kortet 634x207 px där alla knappar får sin fulla bredd. Modalkedjan provad med riktig exec: inställningsdialogen är modal, och Utöka med bildvariationer inifrån den öppnar VariationDialog som synlig och klickbar ovanpå; efter stängning är kortet tillbaka hos vyn och knapparna kvar i kortet.
 <!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Datasetvyns två rader är nu en: filtren och den utflyttade väljaren Sortering till vänster, Ta bort markerade, Inställningar och temaknappen till höger. De sex andra knapparna – utöka, återställ, exportera COCO/YOLO, importera och ta bort oanvända klasser – ligger i vyens inställningar i kortet Datasetåtgärder, som lånar vyns knappar så att de fortfarande kan slås av medan ett jobb kör och kommer tillbaka när dialogen stängs. Sorteringen sparar som förut i dataset/sort_order men bygger nu om listan ur det lästa datasetet i stället för att läsa om det. Verifierat med åtta nya tester i tests/test_dataset_toolbar.py, uppdaterade sorterings-, inställnings- och breddtester, renderade bilder av vyn och dialogen, provad modalkedja med riktig exec och hela sviten (1241 passed, 1 skipped; ruff utan anmärkning). docs/beteende.md och groma-komponenterna dataset-view och settings-dialog är uppdaterade. Committad i de7e9fa.
+<!-- SECTION:FINAL_SUMMARY:END -->
