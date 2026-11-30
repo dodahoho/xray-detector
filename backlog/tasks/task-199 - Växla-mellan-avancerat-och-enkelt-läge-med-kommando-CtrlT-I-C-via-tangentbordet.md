@@ -3,11 +3,11 @@ id: TASK-199
 title: >-
   Växla mellan avancerat och enkelt läge med kommando Ctrl+T I C via
   tangentbordet
-status: In Progress
+status: Done
 assignee:
   - '@vibe'
 created_date: '2026-11-30T09:15:00Z'
-updated_date: '2026-11-30T10:40:00Z'
+updated_date: '2026-11-30T10:41:00Z'
 labels: []
 dependencies: []
 ordinal: 828000
@@ -39,7 +39,7 @@ Växling mellan enkelt och avancerat läge kan göras med Ctrl intryckt och knap
 - [x] #2 Code reviewed for quality, simplicity, and maintainability
 - [x] #3 All tests pass
 - [x] #4 Documentation updated
-- [ ] #5 Code committed
+- [x] #5 Code committed
 <!-- DOD:END -->
 
 ## Implementation Plan
