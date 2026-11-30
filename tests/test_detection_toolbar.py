@@ -69,6 +69,28 @@ def test_the_settings_open_with_the_model_card_first(window, monkeypatch):
     assert first is view.model_card
 
 
+def test_the_model_card_is_visible_in_the_dialog(qapp, window, monkeypatch):
+    """Kortet syns i dialogen; vyn håller det gömt mellan gångerna (TASK-196).
+
+    hide() sätter en flagga som en layout inte rensar, så dialogen måste visa
+    sektionen själv. Utan det låg fälten i layouten men syntes aldrig.
+    """
+    view = window.detection_view
+    opened: list = []
+    monkeypatch.setattr(SettingsDialog, "exec", lambda self: opened.append(self))
+
+    view.settings_button.click()
+    dialog = opened[0]
+    dialog.show()
+    qapp.processEvents()
+
+    assert view.model_card.isVisible()
+    assert view.model_combo.isVisible()
+    assert view.manage_models_button.isVisible()
+    assert view.conf_spin.isVisible()
+    dialog.close()
+
+
 def test_the_model_fields_come_back_to_the_view_when_the_dialog_closes(
     window, monkeypatch
 ):
@@ -79,8 +101,42 @@ def test_the_model_fields_come_back_to_the_view_when_the_dialog_closes(
     view.settings_button.click()
 
     assert view.model_card.parent() is view
-    assert not view.model_card.isVisible()
+    assert view.model_card.isHidden()
     assert view.model_combo.parent() is view.model_card
+
+
+def test_manage_models_opens_from_the_settings_dialog(qapp, window, monkeypatch):
+    """Hantera modeller står i inställningarna och öppnar modelldialogen därifrån.
+
+    Knappen låg förut i vyns rad; nu öppnas modelldialogen ovanpå vyns
+    inställningar, som ska leva kvar och ha kvar sitt kort (TASK-196).
+    """
+    view = window.detection_view
+    opened: list = []
+
+    def exec_dialog(self):
+        opened.append(self)
+        if self.windowTitle() == "Hantera modeller":
+            self.finished.emit(0)
+            return 0
+        self.show()
+        qapp.processEvents()
+        return 0
+
+    monkeypatch.setattr(SettingsDialog, "exec", exec_dialog)
+    view.settings_button.click()
+    settings_dialog = opened[0]
+
+    view.manage_models_button.click()
+
+    assert [dialog.windowTitle() for dialog in opened] == [
+        "Inställningar – Detektion",
+        "Hantera modeller",
+    ]
+    assert settings_dialog.isVisible()
+    assert view.model_card.isVisible()
+    assert view.manage_models_button.parent() is view.model_card
+    settings_dialog.close()
 
 
 def test_the_settings_can_be_opened_twice_with_the_same_fields(window, monkeypatch):

@@ -708,7 +708,12 @@ class ClassFilterSection(QGroupBox):
 
 
 class SettingsDialog(QDialog):
-    """Vyens inställningar; ändringar sparas direkt och Stäng lämnar dem orörda."""
+    """Vyens inställningar; ändringar sparas direkt och Stäng lämnar dem orörda.
+
+    Dialogen visar de sektioner den får. En sektion som vyn håller gömd mellan
+    gångerna, som modellkortet, visas här: hide() sätter en flagga som en layout
+    inte rensar, så utan show() skulle sektionen aldrig synas (TASK-196).
+    """
 
     def __init__(self, title: str, sections: list[QWidget], parent=None) -> None:
         super().__init__(parent)
@@ -718,6 +723,7 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         for section in sections:
             layout.addWidget(section)
+            section.show()
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close = buttons.button(QDialogButtonBox.StandardButton.Close)
         close.setText("Stäng")
