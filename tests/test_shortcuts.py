@@ -222,16 +222,16 @@ def test_alt_letter_starts_training(qapp, window):
     assert messages == ["Datasetet är tomt"]
 
 
-def test_alt_letter_opens_the_model_dialog(qapp, window, monkeypatch):
-    """Alt+H hör till Hantera modeller i detektionsvyn (TASK-156)."""
-    opened: list = []
-    monkeypatch.setattr(SettingsDialog, "exec", lambda self: opened.append(self))
-    window.tabs.setCurrentIndex(0)
-    qapp.processEvents()
+def test_alt_letter_belongs_to_manage_models_in_the_settings(window):
+    """Alt+H hör till Hantera modeller, som står i vyns inställningar (TASK-196).
 
-    alt(qapp, window, Qt.Key.Key_H)
+    Knappen flyttades in i inställningarna, så mnemoniken gäller där i stället
+    för i den övre raden. Genvägen följer etiketten och är kvar oförändrad.
+    """
+    view = window.detection_view
 
-    assert [dialog.windowTitle() for dialog in opened] == ["Hantera modeller"]
+    assert view.manage_models_button.shortcut().toString() == "Alt+H"
+    assert view.manage_models_button.parent() is view.model_card
 
 
 def test_alt_letter_opens_the_view_settings(qapp, window, monkeypatch):
@@ -289,12 +289,16 @@ def test_space_does_not_fire_on_inactive_tab(qapp, window):
     assert messages == []
 
 
-def test_space_captures_while_the_threshold_field_has_focus(qapp, window):
-    """Space fångar även när ett inmatningsfält har fokus (TASK-114)."""
+def test_space_captures_while_a_dropdown_has_focus(qapp, window):
+    """Space fångar även när ett inmatningsfält har fokus (TASK-114, TASK-196).
+
+    Tröskelfältet flyttade till vyns inställningar, så fältet som prövas är
+    källväljaren, som öppnar sin lista med Space om genvägen inte vinner.
+    """
     messages = []
     window.detection_view.error_occurred.connect(messages.append)
     window.tabs.setCurrentIndex(0)
-    window.detection_view.conf_spin.setFocus()
+    window.detection_view.left.source_combo.setFocus()
     qapp.processEvents()
 
     press(window, Qt.Key.Key_Space)

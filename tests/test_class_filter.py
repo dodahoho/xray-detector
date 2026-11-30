@@ -58,7 +58,12 @@ def _load(view, key: str) -> None:
 
 
 def _section(view) -> ClassFilterSection:
-    return view._settings_sections()[0]
+    """Klassfiltret bland vyns sektioner; modellkortet ligger först (TASK-196)."""
+    return next(
+        item
+        for item in view._settings_sections()
+        if isinstance(item, ClassFilterSection)
+    )
 
 
 def _checked(section) -> list[str]:

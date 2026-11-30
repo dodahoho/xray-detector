@@ -35,6 +35,7 @@ from xray_detector.ui.settings_dialog import (
     NO_CLASSES,
     BadgeSection,
     ClassFilterSection,
+    DetectionModelSection,
     RegionSection,
     SettingsDialog,
     settings_button,
@@ -49,7 +50,7 @@ DETECTION_TURN_OFF = mnemonic("Detektion av", "O")
 DETECTION_TURN_ON = mnemonic("Detektion på", "O")
 CLASSES_OFF_PREFIX = "detection/classes_off"
 MANAGE_MODELS_TITLE = "Hantera modeller"
-# luften mellan modellväljaren, tröskeln, enheten och resursstaplarna
+# luften mellan fångsten, enheten och resursstaplarna
 CONTROL_GAP = 16
 # tiden från att en videofil valts till att båda filerna börjar spela, så att
 # båda hinner öppnas innan första ramen (TASK-171)
@@ -135,27 +136,14 @@ class DetectionView(QWidget):
         self._model_dialog: SettingsDialog | None = None
         layout = QVBoxLayout(self)
         bar = QHBoxLayout()
-        bar.addWidget(QLabel("Modell:"))
-        self.model_combo = ModelComboBox()
-        self.refresh_models()
-        self._select_model(config.default_model)
-        self.model_combo.currentIndexChanged.connect(self._on_model_changed)
-        self._models_ready = True
-        bar.addWidget(self.model_combo)
-        self.manage_models_button = button(mnemonic("Hantera modeller", "H"))
-        self.manage_models_button.setToolTip(
-            "Lägg till, byt namn på eller ta bort modeller"
+        # fångsten står först i raden, så vyens huvudåtgärd syns först (TASK-196)
+        self.capture_button = button(
+            with_hint(mnemonic("Fånga bilder", "F"), "Space"), primary=True
         )
-        self.manage_models_button.clicked.connect(self._on_manage_models)
-        bar.addWidget(self.manage_models_button)
-        bar.addSpacing(CONTROL_GAP)
-        bar.addWidget(QLabel("Tröskel:"))
-        self.conf_spin = QDoubleSpinBox()
-        self.conf_spin.setRange(0.05, 0.95)
-        self.conf_spin.setSingleStep(0.05)
-        self.conf_spin.setValue(config.confidence_threshold)
-        self.conf_spin.valueChanged.connect(self._on_threshold_changed)
-        bar.addWidget(self.conf_spin)
+        self.capture_button.clicked.connect(self._on_capture)
+        bar.addWidget(self.capture_button)
+        # Space fångar som knappen, men bara när detektionsvyn är den aktiva fliken
+        bind_shortcut(self, "Space", self._on_capture)
         bar.addSpacing(CONTROL_GAP)
         self.device_label = QLabel("Enhet: kontrollerar...")
         self.device_label.setStyleSheet("font-weight: bold;")
@@ -171,13 +159,6 @@ class DetectionView(QWidget):
         for meter in self.resource_meters.values():
             bar.addWidget(meter)
         bar.addStretch(1)
-        self.capture_button = button(
-            with_hint(mnemonic("Fånga bilder", "F"), "Space"), primary=True
-        )
-        self.capture_button.clicked.connect(self._on_capture)
-        bar.addWidget(self.capture_button)
-        # Space fångar som knappen, men bara när detektionsvyn är den aktiva fliken
-        bind_shortcut(self, "Space", self._on_capture)
         self.detection_button = button(DETECTION_TURN_OFF)
         self.detection_button.setCheckable(True)
         self.detection_button.setChecked(True)
@@ -189,11 +170,36 @@ class DetectionView(QWidget):
             "Inställningar – Detektion",
             self._settings_sections,
             before_open=self._stop_marking,
+            after_close=self._detach_model_card,
         )
         bar.addWidget(self.settings_button)
         self.theme_toggle = ThemeToggle(settings)
         bar.addWidget(self.theme_toggle)
         layout.addLayout(bar)
+        # modellvalet, modellistan och tröskeln låg förut i raden och ligger nu
+        # först i vyens inställningar (TASK-196)
+        self.model_combo = ModelComboBox()
+        self.refresh_models()
+        self._select_model(config.default_model)
+        self.model_combo.currentIndexChanged.connect(self._on_model_changed)
+        self._models_ready = True
+        self.manage_models_button = button(mnemonic("Hantera modeller", "H"))
+        self.manage_models_button.setToolTip(
+            "Lägg till, byt namn på eller ta bort modeller"
+        )
+        self.manage_models_button.clicked.connect(self._on_manage_models)
+        self.conf_spin = QDoubleSpinBox()
+        self.conf_spin.setRange(0.05, 0.95)
+        self.conf_spin.setSingleStep(0.05)
+        self.conf_spin.setValue(config.confidence_threshold)
+        self.conf_spin.valueChanged.connect(self._on_threshold_changed)
+        # kortet lånar fälten medan inställningarna är öppna; vyn äger dem
+        # fortfarande, så valet och tröskeln finns kvar mellan gångerna
+        self.model_card = DetectionModelSection(
+            self.model_combo, self.manage_models_button, self.conf_spin, parent=self
+        )
+        # kortet syns bara i dialogen, aldrig i vyn
+        self.model_card.hide()
         # panelerna delar ytan med en justerbar ram och kan maximeras var för
         # sig, så en ström går att se stor medan den andra fälls ihop (TASK-164)
         self.panels = PanelSplit()
@@ -314,15 +320,17 @@ class DetectionView(QWidget):
             self.settings.setValue(f"detection/source_{panel.source_id}_value", value)
 
     def _settings_sections(self) -> list:
-        """Detektionsvyns egna inställningar: klassfiltret, märket och ytan.
+        """Detektionsvyns egna inställningar: modellen, klassfiltret, märket och ytan.
 
-        Klassfiltret följer vald modell (TASK-53) och märkets fördröjningar
-        styr hur snabbt en klass visas och döljs i videofönstren (TASK-84).
-        Trögheten i märkenas platsbyten ställs in på samma ställe (TASK-86).
-        Ytan som detektionen och fångsten begränsas till ställs in i pixlar
-        (TASK-194).
+        Modellvalet, modellistan och tröskeln låg förut i vyens översta rad och
+        ligger först här (TASK-196). Klassfiltret följer vald modell (TASK-53)
+        och märkets fördröjningar styr hur snabbt en klass visas och döljs i
+        videofönstren (TASK-84). Trögheten i märkenas platsbyten ställs in på
+        samma ställe (TASK-86). Ytan som detektionen och fångsten begränsas
+        till ställs in i pixlar (TASK-194).
         """
         return [
+            self.model_card,
             ClassFilterSection(
                 self.model_class_names(),
                 self._disabled_classes(self.model_combo.currentData()),
@@ -347,6 +355,17 @@ class DetectionView(QWidget):
         if self.model_section.parent() is not None:
             self.model_section.hide()
             self.model_section.setParent(None)
+
+    def _detach_model_card(self) -> None:
+        """Tar tillbaka modellkortet innan inställningsdialogen rivs (TASK-196).
+
+        Kortet lånar vyns väljare, knapp och tröskelfält medan inställningarna
+        är öppna. Dialogen har WA_DeleteOnClose, så fälten måste tillbaka till
+        vyn innan Qt förstör dialogens barn; annars försvinner valet och
+        tröskeln mellan två gånger.
+        """
+        self.model_card.hide()
+        self.model_card.setParent(self)
 
     def _on_manage_models(self) -> None:
         """Öppnar modelldialogen som ersätter inställningsfliken (TASK-156)."""

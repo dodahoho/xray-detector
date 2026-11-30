@@ -598,6 +598,32 @@ class RegionSection(FormCard):
                 dialog.reject()
 
 
+class DetectionModelSection(FormCard):
+    """Modellvalet, modellistan och tröskeln i detektionsvyns inställningar (TASK-196).
+
+    Kortet bygger inga egna fält: vyn skapar väljaren, Hantera
+    modeller-knappen och tröskelfältet och lånar ut dem medan dialogen är
+    öppen. Vyn läser valet när en modell laddas och sparar det när appen
+    stängs, så fälten måste vara samma instanser mellan gångerna; vyn tar
+    tillbaka dem när dialogen stängs.
+    """
+
+    def __init__(self, model_combo, manage_button, threshold, parent=None) -> None:
+        super().__init__("Modell", parent)
+        form = self.form
+        form.addRow("Modell:", model_combo)
+        form.addRow(manage_button)
+        form.addRow("Tröskel:", threshold)
+        hint = QLabel(
+            "Modellen körs i båda videokällorna. Tröskeln avgör hur säker en "
+            "detektion måste vara för att visas, och gäller direkt utan att "
+            "modellen laddas om."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet(f"color: {MUTED_TEXT};")
+        form.addRow(hint)
+
+
 class ClassFilterSection(QGroupBox):
     """Klasserna som vald modell ska detektera (TASK-53).
 
@@ -738,13 +764,19 @@ def gear_icon(size: int = 16) -> QIcon:
 
 
 def settings_button(
-    parent: QWidget, title: str, sections=None, before_open=None
+    parent: QWidget,
+    title: str,
+    sections=None,
+    before_open=None,
+    after_close=None,
 ) -> QPushButton:
     """Knapp som öppnar vyens inställningar (Alt+I, TASK-54).
 
     En vy utan egna inställningar får en avstängd knapp på samma plats, så
     placeringen är densamma oavsett vilken flik som är öppen. before_open
     körs innan dialogen öppnas, så vyn kan avbryta det som dialogen ersätter.
+    after_close körs när dialogen stängs, innan Qt river den, så en sektion
+    som lånar vyns fält hinner lämna tillbaka dem (TASK-196).
     """
     widget = button(mnemonic("Inställningar", "I"), parent=parent)
     widget.setIcon(gear_icon())
@@ -756,7 +788,10 @@ def settings_button(
     def open_dialog() -> None:
         if before_open is not None:
             before_open()
-        SettingsDialog(title, sections(), parent.window()).exec()
+        dialog = SettingsDialog(title, sections(), parent.window())
+        if after_close is not None:
+            dialog.finished.connect(after_close)
+        dialog.exec()
 
     widget.clicked.connect(open_dialog)
     return widget
