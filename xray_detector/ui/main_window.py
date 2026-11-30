@@ -16,6 +16,13 @@ from xray_detector.infrastructure.dataset_store.export import group_count
 from xray_detector.infrastructure.dataset_store.pending import save_pending
 from xray_detector.infrastructure.dataset_store.store import DatasetStore
 from xray_detector.ui.annotation_view import AnnotationView
+from xray_detector.ui.app_mode import (
+    ADVANCED_MODE_STATUS,
+    SIMPLE_MODE_STATUS,
+    ModeSequence,
+    load_advanced,
+    save_advanced,
+)
 from xray_detector.ui.dataset_view import DatasetView
 from xray_detector.ui.detection_view import DetectionView
 from xray_detector.ui.shortcuts import mnemonic
@@ -66,6 +73,10 @@ class MainWindow(QMainWindow):
         self._annotation_origin = 0
         self.tabs.currentChanged.connect(self._on_tab_changed)
         self.setCentralWidget(self.tabs)
+        # enkelt läge är standard: fliken Träning och resursraderna hör till
+        # avancerat läge, som växlas med Ctrl+T, I, C (TASK-199)
+        self._advanced = load_advanced(self.settings)
+        self._apply_mode()
         self.detection_view.restore_settings()
         self.annotation_view.restore_settings()
         self.training_view.restore_settings()
@@ -108,6 +119,11 @@ class MainWindow(QMainWindow):
         self._was_maximized = False
         self.fullscreen_shortcut = QShortcut(QKeySequence(Qt.Key.Key_F11), self)
         self.fullscreen_shortcut.activated.connect(self._toggle_fullscreen)
+        # Ctrl+T, I, C växlar läge oavsett vilken widget som har fokus, så
+        # filtret sitter på applikationen (TASK-199)
+        self._mode_sequence = ModeSequence(self)
+        self._mode_sequence.completed.connect(self._toggle_mode)
+        QApplication.instance().installEventFilter(self._mode_sequence)
 
         self.detection_view.check_device()
         self._log_startup()
@@ -146,6 +162,27 @@ class MainWindow(QMainWindow):
             return
         self._was_maximized = self.isMaximized()
         self.showFullScreen()
+
+    def _apply_mode(self) -> None:
+        """Visar det som hör till läget: fliken Träning och resursraderna (TASK-199)."""
+        self.tabs.setTabVisible(self.tabs.indexOf(self.training_view), self._advanced)
+        self.detection_view.set_advanced_mode(self._advanced)
+
+    def set_advanced_mode(self, advanced: bool) -> None:
+        """Sätter enkelt eller avancerat läge, sparar valet och säger det i statusraden.
+
+        Enkelt läge visar flikarna Detektion, Annotation och Dataset; fliken
+        Träning och detektionsvyns enhets- och resursrader hör till avancerat
+        läge (TASK-199).
+        """
+        self._advanced = advanced
+        self._apply_mode()
+        save_advanced(self.settings, advanced)
+        self._show_status(ADVANCED_MODE_STATUS if advanced else SIMPLE_MODE_STATUS)
+
+    def _toggle_mode(self) -> None:
+        """Ctrl+T, I, C växlar mellan enkelt och avancerat läge (TASK-199)."""
+        self.set_advanced_mode(not self._advanced)
 
     def _confirm_unsaved(self) -> str:
         """Frågar om osparade annoteringar; returnerar 'save'/'discard'/'cancel'."""
@@ -317,6 +354,10 @@ class MainWindow(QMainWindow):
             else:
                 # Kasta: den osparade fångsten ska bort, inte bara markeras ren
                 self.annotation_view.discard_pending()
+        # först här är stängningen säker: en avbruten stängning behåller
+        # filtret, och under väntningarna nedan ska sekvensen inte kunna växla
+        # läge (TASK-199)
+        QApplication.instance().removeEventFilter(self._mode_sequence)
         geometry = (self.normalGeometry() if self.isFullScreen() or self.isMaximized() else self.geometry())
         self.settings.setValue("window/x", geometry.x())
         self.settings.setValue("window/y", geometry.y())

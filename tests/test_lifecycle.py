@@ -56,7 +56,11 @@ def test_shutdown_removes_the_activity_filter(window, monkeypatch):
 
 
 def test_stopping_the_detection_view_stops_the_resource_timer(window):
-    """Resurstimern ska stoppas när vyn stängs (TASK-186)."""
+    """Resurstimern ska stoppas när vyn stängs (TASK-186).
+
+    Mätningen hör till avancerat läge (TASK-199), så den slås på först.
+    """
+    window.set_advanced_mode(True)
     assert window.detection_view.resource_timer.isActive()
 
     window.detection_view.stop()

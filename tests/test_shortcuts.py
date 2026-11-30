@@ -89,11 +89,17 @@ def test_tab_row_shows_mnemonics(window):
 
 
 def test_alt_letter_switches_tab(qapp, window):
+    """Alt+T når fliken Träning först i avancerat läge (TASK-199)."""
     alt(qapp, window, Qt.Key.Key_T)
-    assert window.tabs.currentIndex() == 3
+    assert window.tabs.currentIndex() == 0
 
     alt(qapp, window, Qt.Key.Key_S)
     assert window.tabs.currentIndex() == 2
+
+    window.set_advanced_mode(True)
+
+    alt(qapp, window, Qt.Key.Key_T)
+    assert window.tabs.currentIndex() == 3
 
 
 def test_disabled_tab_is_not_reached(qapp, window):

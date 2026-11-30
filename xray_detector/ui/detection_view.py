@@ -248,6 +248,23 @@ class DetectionView(QWidget):
             self._startup_loaded = True
             self._ensure_model_loaded()
 
+    def set_advanced_mode(self, advanced: bool) -> None:
+        """Visar eller döljer enheten, resursstaplarna och fps-raden (TASK-199).
+
+        Enkelt läge visar bara videokällorna: enhetsraden, appens GPU-, VRAM-,
+        CPU- och RAM-användning och strömmarnas bildfrekvens hör till avancerat
+        läge. Resurserna mäts inte i enkelt läge, eftersom ingen ser staplarna.
+        """
+        for widget in (self.device_label, *self.resource_meters.values()):
+            widget.setVisible(advanced)
+        for panel in (self.left, self.right):
+            panel.set_show_fps(advanced)
+        if advanced:
+            self._update_resources()
+            self.resource_timer.start()
+        else:
+            self.resource_timer.stop()
+
     def _update_resources(self) -> None:
         """Uppdaterar resursstaplarna med ett nytt ögonblicksvärde (TASK-31)."""
         self._apply_usage(self.resource_monitor.sample())

@@ -969,6 +969,14 @@ class StreamPanel(QFrame):
         self.badge.set_delays(show_frames, hide_frames)
         self.badge.set_swap_frames(swap_frames)
 
+    def set_show_fps(self, show: bool) -> None:
+        """Visar eller döljer strömmens bildfrekvens (TASK-199).
+
+        Enkelt läge visar bara videokällan. Värdet skrivs ändå i etiketten, så
+        det syns direkt när läget växlas tillbaka.
+        """
+        self.fps_label.setVisible(show)
+
     def clear_overlay(self) -> None:
         if self.latest is not None:
             self.latest.detections = []
