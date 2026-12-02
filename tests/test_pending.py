@@ -73,10 +73,10 @@ def test_pending_survives_restart_and_can_be_annotated(qapp, tmp_path, monkeypat
     pending = view._pending_by_group
     assert len(pending) == 1
     pending_thumb = next(t for t in view._thumbs if t.pending)
-    # bildtexten är borta; källan ligger i tooltipen och "Osparad" i titelraden (TASK-66)
+    # bildtexten är borta; källan ligger i tooltipen och "Osparat" i titelraden (TASK-66)
     assert "kamera-vanster" in pending_thumb.toolTip()
     header, _frame = view._group_headers[pending_thumb.group_id]
-    assert header.text().startswith("Osparad")
+    assert header.text().startswith("Osparat")
 
     # dubbelklick ateroppnar i annotering och sparning tar bort pending
     view._on_thumb_double_clicked(pending_thumb)

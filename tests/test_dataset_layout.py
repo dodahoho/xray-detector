@@ -120,9 +120,9 @@ def test_pending_captures_get_their_own_section(qapp, config, tmp_path, settings
 
     view = _built(config, service, settings)
 
-    assert next(iter(view._section_headings)) == "Osparade fångster"
+    assert next(iter(view._section_headings)) == "Osparade bildpar"
     assert "2026-11-10" in view._section_headings
-    assert len(_cards(view, "Osparade fångster")) == 1
+    assert len(_cards(view, "Osparade bildpar")) == 1
     assert len(_cards(view, "2026-11-10")) == 1
 
 
@@ -192,7 +192,7 @@ def test_selection_keeps_the_card_size_and_position(qapp, config, service, setti
 
 
 def test_selection_keeps_the_pending_card_size(qapp, config, tmp_path, settings):
-    """Osparade fångster behåller också kortets storlek vid markering (TASK-63)."""
+    """Osparade bildpar behåller också kortets storlek vid markering (TASK-63)."""
     service = DatasetStore(tmp_path / "datasets")
     save_pending(tmp_path, [
         StreamFrame("left", synthetic_frame(), [], "kamera-vanster"),
@@ -200,11 +200,11 @@ def test_selection_keeps_the_pending_card_size(qapp, config, tmp_path, settings)
     ])
 
     view = _built(config, service, settings)
-    before = _card_geometry(view, "Osparade fångster")
+    before = _card_geometry(view, "Osparade bildpar")
 
     view._on_thumb_clicked(view._thumbs[0])
 
-    assert _card_geometry(view, "Osparade fångster") == before
+    assert _card_geometry(view, "Osparade bildpar") == before
 
 
 # --- Saknade bilder och samtidiga jobb (TASK-184) ---

@@ -137,7 +137,7 @@ def test_type_filter_can_be_cleared(qapp, config, service, settings):
 
 
 def test_synthetic_filter_hides_the_pending_captures(qapp, config, tmp_path, settings):
-    """Osparade fångster är alltid original, så de göms med de syntetiska."""
+    """Osparade bildpar är alltid original, så de göms med de syntetiska."""
     service = DatasetStore(tmp_path / "datasets")
     service.add_samples([_sample()], captured="2026-11-01T09:00:00")
     service.add_variations(VariationSettings(count=1, flip_horizontal=True), seed=1)
@@ -145,11 +145,11 @@ def test_synthetic_filter_hides_the_pending_captures(qapp, config, tmp_path, set
         tmp_path, [StreamFrame("left", synthetic_frame(), [], "kamera-vanster")]
     )
     view = _built(config, service, settings)
-    assert "Osparade fångster" in view._section_headings
+    assert "Osparade bildpar" in view._section_headings
 
     _select_type(view, "synthetic")
 
-    assert "Osparade fångster" not in view._section_headings
+    assert "Osparade bildpar" not in view._section_headings
     assert all(not thumb.pending for thumb in view._thumbs)
 
 

@@ -147,16 +147,16 @@ def test_pending_captures_are_filtered_by_class(qapp, config, tmp_path, settings
         )
     ])
     view = _built(config, service, settings)
-    assert "Osparade fångster" in view._section_headings
+    assert "Osparade bildpar" in view._section_headings
 
     _select_class(view, "pistol")
 
-    assert "Osparade fångster" not in view._section_headings
+    assert "Osparade bildpar" not in view._section_headings
     assert [thumb.pending for thumb in view._thumbs] == [False]
 
 
 def test_pending_classes_are_filterable(qapp, config, tmp_path, settings):
-    """En klass som bara finns i en osparad fångst går också att filtrera på."""
+    """En klass som bara finns i ett osparat bildpar går också att filtrera på."""
     service = DatasetStore(tmp_path / "datasets")
     save_pending(tmp_path, [
         StreamFrame(

@@ -737,7 +737,7 @@ class DatasetView(QWidget):
         annotations_by_image: dict[int, list[dict]],
         decoded: dict,
     ) -> None:
-        """Ett kort per fångst: tid, klassmärken och bildparet (TASK-42, TASK-66)."""
+        """Ett kort per bildpar: tid, klassmärken och bildparet (TASK-42, TASK-66)."""
         classes = tuple(
             sorted(
                 {
@@ -751,7 +751,7 @@ class DatasetView(QWidget):
             (img.get("variation") or {} for img in images if img.get("synthetic")),
             None,
         )
-        time_label = stamp[11:] if stamp else f"Fångst {key}"
+        time_label = stamp[11:] if stamp else f"Bildpar {key}"
         card = CaptureCard(key)
         card.setFrameShape(QFrame.Shape.Box)
         card.setStyleSheet(_card_style(CARD_BORDER))
@@ -781,7 +781,7 @@ class DatasetView(QWidget):
         cards.addWidget(card)
 
     def _add_pending_section(self, captures, newest_first: bool = True) -> None:
-        """Osparade fångster i en egen sektion överst (TASK-12, TASK-42)."""
+        """Osparade bildpar i en egen sektion överst (TASK-12, TASK-42)."""
         if not captures:
             return
         selected_class = self.class_combo.currentData()
@@ -802,10 +802,10 @@ class DatasetView(QWidget):
             return
         if not newest_first:
             visible.reverse()
-        cards = self._add_section("Osparade fångster", pending=True)
+        cards = self._add_section("Osparade bildpar", pending=True)
         for capture, stamp in visible:
             self._pending_by_group[capture.group_id] = capture
-            title = f"Osparad · {stamp}" if stamp else f"Osparad fångst {capture.group_id}"
+            title = f"Osparat · {stamp}" if stamp else f"Osparat bildpar {capture.group_id}"
             classes = tuple(
                 sorted(
                     {
